@@ -59,7 +59,10 @@ import java.util.ArrayList;
  *       режутся на стыках, и FFmpeg/аппаратный AC-3 падали на таком «сэмпле»;
  *   <li>терпимый разбор hdrl ({@link ListChunk}): выравнивание RIFF, размеры за краем списка;
  *   <li>fourcc видео без учёта регистра, больше написаний H.264/HEVC/MPEG-4 ASP, запасной
- *       fccHandler ({@link StreamFormatChunk}).
+ *       fccHandler ({@link StreamFormatChunk});
+ *   <li>размеры больше 2 ГБ — беззнаковые, а на мусоре вместо заголовка чанка (TorrServer отдал не
+ *       те байты) — поиск следующего чанка ({@link #resync}). Отрицательный размер уводил переход
+ *       в отрицательную позицию, и загрузка падала: 6 отчётов 1.1.42.
  * </ul>
  */
 @OptIn(markerClass = UnstableApi.class)
@@ -154,6 +157,14 @@ public final class RobustAviExtractor implements Extractor {
    * using {@link #RESULT_SEEK}.
    */
   private static final long RELOAD_MINIMUM_SEEK_DISTANCE = 256 * 1024;
+
+  /** Кадр AVI больше этого — мусор, а не размер. */
+  private static final int MAX_SAMPLE_SIZE = 16 * 1024 * 1024;
+
+  /** Сколько просматривать за раз и всего в поисках следующего чанка, см. {@link #resync}. */
+  private static final int RESYNC_WINDOW = 64 * 1024;
+
+  private static final long RESYNC_MAX_SCAN = 64 * 1024 * 1024;
 
   private final ParsableByteArray scratch;
   private final ChunkHeaderHolder chunkHeaderHolder;
@@ -280,12 +291,12 @@ public final class RobustAviExtractor implements Extractor {
         }
         if (chunkHeaderHolder.chunkType != FOURCC_LIST || listType != FOURCC_movi) {
           // The chunk header (8 bytes) plus the whole body.
-          pendingReposition = input.getPosition() + chunkHeaderHolder.size + 8;
+          pendingReposition = input.getPosition() + unsigned(chunkHeaderHolder.size) + 8;
           return RESULT_CONTINUE;
         }
         moviStart = input.getPosition();
         // Size includes the list type, but not the LIST or size fields, so we add 8.
-        moviEnd = moviStart + chunkHeaderHolder.size + 8;
+        moviEnd = moviStart + unsigned(chunkHeaderHolder.size) + 8;
         if (!seekMapHasBeenOutput) {
           if (checkNotNull(aviHeader).hasIndex()) {
             state = STATE_FINDING_IDX1_HEADER;
@@ -311,7 +322,7 @@ public final class RobustAviExtractor implements Extractor {
           idx1BodySize = boxSize;
         } else {
           // This one is not idx1, skip to the next box.
-          pendingReposition = input.getPosition() + boxSize;
+          pendingReposition = input.getPosition() + unsigned(boxSize);
         }
         return RESULT_CONTINUE;
       case STATE_READING_IDX1_BODY:
@@ -488,8 +499,19 @@ public final class RobustAviExtractor implements Extractor {
         return RESULT_CONTINUE;
       }
       int size = scratch.readLittleEndianInt();
+      if (!isPlausibleChunk(chunkType, size, input.getPosition())) {
+        if (hasIndex()) {
+          return resync(input);
+        } else if (size < 0) {
+          throw ParserException.createForMalformedContainer(
+              /* message= */ "Damaged AVI chunk header at " + input.getPosition(),
+              /* cause= */ null);
+        }
+        // Без индекса — как раньше: незнакомый чанк пропускается по своему размеру
+      }
       if (chunkType == FOURCC_JUNK) {
         pendingReposition = input.getPosition() + size + 8;
+        input.resetPeekPosition();
         return RESULT_CONTINUE;
       }
       input.skipFully(8);
@@ -505,6 +527,80 @@ public final class RobustAviExtractor implements Extractor {
       }
     }
     return RESULT_CONTINUE;
+  }
+
+  private static long unsigned(int size) {
+    return size & 0xFFFFFFFFL;
+  }
+
+  /**
+   * Похоже ли на заголовок чанка: четыре печатных символа и размер, с которым чанк не выходит за
+   * movi. Данные дорожки — ещё и не больше {@link #MAX_SAMPLE_SIZE}.
+   */
+  private boolean isPlausibleChunk(int chunkType, int size, long position) {
+    for (int shift = 0; shift < 32; shift += 8) {
+      int c = (chunkType >>> shift) & 0xFF;
+      if (c < 0x20 || c > 0x7E) {
+        return false;
+      }
+    }
+    if (size < 0 || position + 8 + size > moviEnd) {
+      return false;
+    }
+    return getChunkReader(chunkType) == null || size <= MAX_SAMPLE_SIZE;
+  }
+
+  /**
+   * Вместо заголовка чанка мусор: пропустить вход до следующего чанка известной дорожки. Ищем по
+   * чётным позициям: так выравнивает чанки сам AVI. Номер чанка (а значит, и время) берём из idx1 по
+   * найденной позиции, поэтому звать только с индексом ({@link #hasIndex}).
+   */
+  private int resync(ExtractorInput input) throws IOException {
+    input.resetPeekPosition();
+    long from = input.getPosition();
+    long end = input.getLength() == C.LENGTH_UNSET ? moviEnd : Math.min(moviEnd, input.getLength());
+    ParsableByteArray window = new ParsableByteArray(RESYNC_WINDOW);
+    while (input.getPosition() < end && input.getPosition() - from < RESYNC_MAX_SCAN) {
+      int length = (int) Math.min(RESYNC_WINDOW, end - input.getPosition());
+      if (length < 8) {
+        break;
+      }
+      input.peekFully(window.getData(), /* offset= */ 0, length);
+      input.resetPeekPosition();
+      // Первые 2 байта — сам мусор, с которого пришли
+      for (int at = 2; at + 8 <= length; at += 2) {
+        window.setPosition(at);
+        int chunkType = window.readLittleEndianInt();
+        if (getChunkReader(chunkType) == null) {
+          continue;
+        }
+        int size = window.readLittleEndianInt();
+        if (size > 0 && isPlausibleChunk(chunkType, size, input.getPosition() + at)) {
+          input.skipFully(at);
+          Log.w(TAG, "Damaged data at " + from + ", resumed at chunk " + input.getPosition());
+          for (ChunkReader chunkReader : chunkReaders) {
+            chunkReader.seekToPosition(input.getPosition());
+          }
+          return RESULT_CONTINUE;
+        }
+      }
+      // Заголовок на стыке окон не потеряется
+      input.skipFully(Math.max(2, length - 8));
+    }
+    if (end - input.getPosition() < 8) {
+      return C.RESULT_END_OF_INPUT;
+    }
+    throw ParserException.createForMalformedContainer(
+        /* message= */ "No AVI chunk after damaged data at " + from, /* cause= */ null);
+  }
+
+  private boolean hasIndex() {
+    for (ChunkReader chunkReader : chunkReaders) {
+      if (!chunkReader.hasIndex()) {
+        return false;
+      }
+    }
+    return chunkReaders.length > 0;
   }
 
   @Nullable

@@ -172,8 +172,10 @@ class AssSubtitles(context: Context) {
             // Dolby Vision profile 7 — как 8.1, где декодер profile 8 есть (Dv7Converter), а нет —
             // как HEVC (DolbyVisionBaseLayer, снаружи: видит формат уже после конвертера);
             // profile 10 без декодера DV — как AV1 (Dv10AsAv1)
-            return Array(extractors.size) {
-                SeekGuardExtractor(DolbyVisionBaseLayerExtractor(Dv7Converter.wrap(extractors[it])))
+            // Blu-ray (.m2ts) — пакеты по 192 байта, Media3 знает только 188 (M2tsExtractor)
+            val all = listOf<Extractor>(M2tsExtractor(if (item == currentItem) parsers else preloadParsers)) + extractors
+            return Array(all.size) {
+                SeekGuardExtractor(DolbyVisionBaseLayerExtractor(Dv7Converter.wrap(all[it])))
             }
         }
     }

@@ -212,6 +212,52 @@ class RobustAviExtractorTest {
 
     // endregion
 
+    // region 5. Мусор вместо заголовка чанка (1.1.42: отрицательная позиция в DataSpec)
+
+    /** Байты чанков в середине файла испорчены: пропуск до следующего чанка, время не съезжает. */
+    @Test
+    fun damagedChunkHeadersAreSkipped() {
+        val data = asset("avi-ac3-interleave.avi")
+        val intact = extract(data, robust())
+        // Заголовок и начало видеочанка: незнакомый тип с отрицательным размером
+        val at = indexOf(data, "00dc".toByteArray(), from = data.size / 2)
+        for (i in at until at + 600) data[i] = (0x90 + i % 64).toByte()
+        val broken = try {
+            extract(data, stock())
+            false
+        } catch (e: Exception) {
+            true
+        }
+        assertTrue("stock AviExtractor survived — the damage proves nothing", broken)
+
+        val r = extract(data, robust())
+        val lost = intact.video().samples.size - r.video().samples.size
+        assertTrue("lost $lost frames", lost in 1..10)
+        val last = r.video().samples.last()
+        assertEquals(intact.video().samples.last().timeUs, last.timeUs)
+        assertTrue(last.data.contentEquals(intact.video().samples.last().data))
+    }
+
+    /** Индекса нет — время взять неоткуда: честная ошибка, а не переход в никуда. */
+    @Test
+    fun negativeChunkSizeWithoutIndexIsParserError() {
+        val data = asset("avi-ac3-interleave.avi")
+        // AVIF_HASINDEX (0x10) в dwFlags заголовка avih
+        val flags = indexOf(data, "avih".toByteArray()) + 8 + 12
+        data[flags] = (data[flags].toInt() and 0xEF).toByte()
+        val at = indexOf(data, "00dc".toByteArray(), from = data.size / 2)
+        writeIntLe(data, at, 0x41414141)
+        writeIntLe(data, at + 4, -5_000_000)
+        try {
+            extract(data, robust())
+            fail("expected a parser error")
+        } catch (e: androidx.media3.common.ParserException) {
+            assertTrue(e.message!!.contains("Damaged AVI chunk"))
+        }
+    }
+
+    // endregion
+
     // region разбор
 
     private fun stock(): Extractor = AviExtractor(AviExtractor.FLAG_EMIT_RAW_SUBTITLE_DATA, SubtitleParser.Factory.UNSUPPORTED)

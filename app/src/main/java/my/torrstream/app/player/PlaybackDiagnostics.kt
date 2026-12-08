@@ -81,6 +81,8 @@ object PlaybackDiagnostics {
     const val KIND_DV_BASE_LAYER = "dv_base_layer_fallback"
     /** Контейнер «не распознан» у файла с расширением видео — плеер открыл его заново. */
     const val KIND_CONTAINER_RETRY = "container_retry"
+    /** Сбой самого плеера (не декодера и не файла) — собран заново с того же места. */
+    const val KIND_PLAYER_RESTART = "player_restart"
     /** Отчёт из «Диагностики» в настройках плеера: зритель сам описал проблему. */
     const val KIND_USER_REPORT = "user_report"
 

@@ -180,6 +180,10 @@ import java.util.Arrays;
     }
   }
 
+  public boolean hasIndex() {
+    return indexChunkCount > 0;
+  }
+
   public boolean handlesChunkId(int chunkId) {
     return this.chunkId == chunkId || alternativeChunkId == chunkId;
   }

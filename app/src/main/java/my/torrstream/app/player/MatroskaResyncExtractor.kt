@@ -41,12 +41,16 @@ import java.lang.reflect.Method
  *   секунде) — это конец фильма: поток завершается, и плеер переходит к следующей серии.
  * - **«Top bit not zero»** — испорчена длина NAL внутри кадра (7 отчётов): тот же пропуск до
  *   следующего кластера.
- * - **Размер элемента больше 2 ГБ** (ArrayIndexOutOfBoundsException в DefaultEbmlReader) — тоже.
+ * - **Размер элемента больше 2 ГБ** (ArrayIndexOutOfBoundsException в DefaultEbmlReader) — тоже, но
+ *   через переоткрытие потока: см. [reopenToResync].
  */
 @OptIn(UnstableApi::class)
 class MatroskaResyncExtractor(private val delegate: Extractor) : Extractor {
 
     private var resyncs = 0
+
+    /** Порча, которую ищем уже на новом вводе, см. [reopenToResync]. */
+    private var pendingError: Exception? = null
 
     override fun sniff(input: ExtractorInput): Boolean = delegate.sniff(input)
 
@@ -54,18 +58,38 @@ class MatroskaResyncExtractor(private val delegate: Extractor) : Extractor {
 
     override fun init(output: ExtractorOutput) = delegate.init(output)
 
-    override fun read(input: ExtractorInput, seekPosition: PositionHolder): Int = try {
-        delegate.read(input, seekPosition)
-    } catch (e: ParserException) {
-        recover(input, seekPosition, e)
-    } catch (e: IllegalStateException) {
-        if (!isDamagedData(e)) throw e
-        recover(input, seekPosition, e)
-    } catch (e: IndexOutOfBoundsException) {
-        // Размер элемента — мусор больше 2 ГБ: DefaultEbmlReader пропускает его как Int, и
-        // отрицательная длина роняет System.arraycopy (5 отчётов 1.1.32–1.1.38, посреди
-        // серии и на старте). Ввод при этом не сдвинулся — ищем кластер, как при порче
-        recover(input, seekPosition, e)
+    override fun read(input: ExtractorInput, seekPosition: PositionHolder): Int {
+        // Вне try: не нашлось и на новом вводе — ошибка уходит плееру, а не на второй круг
+        pendingError?.let { error ->
+            pendingError = null
+            return recover(input, seekPosition, error)
+        }
+        return try {
+            delegate.read(input, seekPosition)
+        } catch (e: ParserException) {
+            recover(input, seekPosition, e)
+        } catch (e: IllegalStateException) {
+            if (!isDamagedData(e)) throw e
+            recover(input, seekPosition, e)
+        } catch (e: IndexOutOfBoundsException) {
+            // Размер элемента — мусор больше 2 ГБ: DefaultEbmlReader пропускает его как Int, и
+            // отрицательная длина роняет System.arraycopy (5 отчётов 1.1.32–1.1.38, посреди
+            // серии и на старте)
+            reopenToResync(input, seekPosition, e)
+        }
+    }
+
+    /**
+     * Искать кластер на том же вводе нельзя: DefaultExtractorInput к моменту сбоя уже «прибавил»
+     * отрицательную длину к длине буфера подсмотра (peekBufferLength — сотни мегабайт), и первый же
+     * пропуск падает снова. Так восстановление 1.1.39 и не срабатывало — 13 отчётов 1.1.42. Позиция
+     * ввода при этом верная: просим открыть поток заново с неё и ищем уже на новом вводе.
+     */
+    private fun reopenToResync(input: ExtractorInput, seekPosition: PositionHolder, error: Exception): Int {
+        if (resyncs >= MAX_RESYNCS) throw error
+        pendingError = error
+        seekPosition.position = input.position
+        return Extractor.RESULT_SEEK
     }
 
     private fun recover(input: ExtractorInput, seekPosition: PositionHolder, error: Exception): Int {
@@ -196,7 +220,10 @@ class MatroskaResyncExtractor(private val delegate: Extractor) : Extractor {
         return (buffer[timecodeAt].toInt() and 0xFF) == TIMECODE_ID
     }
 
-    override fun seek(position: Long, timeUs: Long) = delegate.seek(position, timeUs)
+    override fun seek(position: Long, timeUs: Long) {
+        pendingError = null
+        delegate.seek(position, timeUs)
+    }
 
     override fun release() = delegate.release()
 

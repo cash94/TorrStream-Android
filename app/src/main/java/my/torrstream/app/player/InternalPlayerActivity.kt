@@ -74,12 +74,12 @@ import com.bumptech.glide.request.RequestListener
 import com.bumptech.glide.request.target.Target
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.HttpDataSource
 import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.style.ForegroundColorSpan
 import android.text.style.RelativeSizeSpan
 import android.text.style.StyleSpan
-import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlaybackException
 import androidx.media3.exoplayer.ExoTimeoutException
 import androidx.media3.exoplayer.DefaultRenderersFactory
@@ -99,6 +99,7 @@ import androidx.media3.decoder.ffmpeg.ExperimentalFfmpegVideoRenderer
 import androidx.media3.decoder.ffmpeg.FfmpegLibrary
 import androidx.media3.decoder.av1.Libdav1dVideoRenderer
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
+import androidx.media3.exoplayer.upstream.Loader
 import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
 import androidx.media3.ui.SubtitleView
@@ -312,7 +313,16 @@ class InternalPlayerActivity : AppCompatActivity() {
         private const val ZOOM_FACTOR = 2.4f / (16f / 9f)
         private const val SCALE_TOAST_MS = 1500L
 
-        private const val MAX_CONTAINER_RETRIES = 2
+        private const val MAX_CONTAINER_RETRIES = 3
+
+        /** Пересборки плеера подряд, без просмотра между ними, см. [playerRestarts]. */
+        private const val MAX_PLAYER_RESTARTS = 1
+
+        /** Посмотрели столько после перезапуска — он помог, счёт перезапусков сначала. */
+        private const val RESTART_HELPED_MS = 60_000L
+
+        /** «Жди» для сторожей Media3, см. buildExoPlayer. */
+        private const val WAIT_FOREVER_MS = Int.MAX_VALUE
         private const val CONTAINER_RETRY_DELAY_MS = 2_000L
         private const val AUDIO_OUTPUT_RETRY_DELAY_MS = 2_500L
     }
@@ -416,6 +426,13 @@ class InternalPlayerActivity : AppCompatActivity() {
      * (пусто, страницу ошибки). Повтор — до перехода в libVLC.
      */
     private var containerRetries = 0
+
+    /**
+     * Пересборки после сбоя, который не про файл и не про возможности устройства: плеер застрял,
+     * декодер 4K споткнулся посреди фильма. Обычно хватает собрать плеер заново на том же месте.
+     */
+    private var playerRestarts = 0
+    private var lastPlayerRestartAt = -1L
 
     /** Звуковой выход не создался и в «безопасном» режиме — ещё одна попытка с паузой. */
     private var audioOutputRetried = false
@@ -884,8 +901,17 @@ class InternalPlayerActivity : AppCompatActivity() {
                 allowedVideoJoiningTimeMs: Long,
                 out: ArrayList<Renderer>,
             ) {
+                // MPEG-4 ASP (XviD/DivX): программный декодер Android рассчитан на 352×288, но
+                // берётся за любой размер и падает на первом кадре. В «Совмещённом» — только железо,
+                // дальше сразу FFmpeg
+                val selector = if (videoMode == Prefs.DECODER_COMBINED && FfmpegLibrary.supportsFormat(MimeTypes.VIDEO_MP4V)) {
+                    MediaCodecSelector { mime, secure, tunneling ->
+                        mediaCodecSelector.getDecoderInfos(mime, secure, tunneling)
+                            .filter { mime != MimeTypes.VIDEO_MP4V || it.hardwareAccelerated }
+                    }
+                } else mediaCodecSelector
                 super.buildVideoRenderers(
-                    context, extensionRendererMode, mediaCodecSelector, enableDecoderFallback,
+                    context, extensionRendererMode, selector, enableDecoderFallback,
                     eventHandler, eventListener, allowedVideoJoiningTimeMs, out,
                 )
                 out.removeAll { it is ExperimentalFfmpegVideoRenderer || it is Libdav1dVideoRenderer }
@@ -2541,7 +2567,7 @@ class InternalPlayerActivity : AppCompatActivity() {
             for (i in 0 until group.length) {
                 if (!group.isTrackSupported(i)) continue
                 if (group.isTrackSelected(i)) checked = labels.size
-                labels += describeTrack(group, i, labels.size)
+                labels += describeTrack(group, i, if (trackType == C.TRACK_TYPE_TEXT) labels.size - 1 else labels.size)
                 val mediaGroup = group.mediaTrackGroup
                 val ordinal = labels.size - 1
                 actions += {
@@ -2863,6 +2889,12 @@ class InternalPlayerActivity : AppCompatActivity() {
         val parts = mutableListOf<String>()
         format.label?.takeIf { it.isNotBlank() }?.let { parts += it }
         format.language?.takeIf { it.isNotBlank() && it != "und" }?.let { parts += languageName(it) }
+        // Blu-ray: языков в потоке нет, дорожки различаются только номером и кодеком
+        unnamedTrackCodec(format)?.takeIf { parts.isEmpty() }?.let {
+            parts += "#${fallbackIndex + 1}"
+            parts += it
+            if (group.type == C.TRACK_TYPE_TEXT) return parts.joinToString(" · ")
+        }
         if (format.channelCount > 0) {
             parts += when (format.channelCount) {
                 1 -> "Mono"
@@ -2875,6 +2907,19 @@ class InternalPlayerActivity : AppCompatActivity() {
         format.codecs?.takeIf { it.isNotBlank() }?.let { parts += it }
         format.sampleMimeType?.takeIf { parts.isEmpty() }?.let { parts += it }
         return parts.joinToString(" · ").ifBlank { "#${fallbackIndex + 1}" }
+    }
+
+    private fun unnamedTrackCodec(format: Format): String? = when {
+        format.codecs == MimeTypes.APPLICATION_PGS || format.sampleMimeType == MimeTypes.APPLICATION_PGS -> "PGS"
+        else -> when (format.sampleMimeType) {
+            MimeTypes.AUDIO_AC3 -> "AC-3"
+            MimeTypes.AUDIO_E_AC3, MimeTypes.AUDIO_E_AC3_JOC -> "E-AC-3"
+            MimeTypes.AUDIO_DTS -> "DTS"
+            MimeTypes.AUDIO_DTS_HD -> "DTS-HD"
+            MimeTypes.AUDIO_TRUEHD -> "TrueHD"
+            MimeTypes.AUDIO_RAW -> "PCM"
+            else -> null
+        }
     }
 
     // region audio choice on the server
@@ -3200,7 +3245,12 @@ class InternalPlayerActivity : AppCompatActivity() {
         val name = HARDWARE_ONLY_CODECS[mime] ?: return null
         if (format.width <= 1920 && format.height <= 1088) return null
         val hardware = try {
-            MediaCodecUtil.getDecoderInfos(mime, false, false).any { it.hardwareAccelerated }
+            // Железо есть, но такой кадр не заявляет (HD-телевизоры, планшеты: HEVC до 1080p) — то
+            // же самое. Спрашиваем, только когда декодер уже отказал: размер занижают и те, кто тянет
+            MediaCodecUtil.getDecoderInfos(mime, false, false).any {
+                it.hardwareAccelerated &&
+                        it.isVideoSizeAndRateSupportedV21(format.width, format.height, Format.NO_VALUE.toDouble())
+            }
         } catch (e: MediaCodecUtil.DecoderQueryException) {
             true
         }
@@ -3480,11 +3530,11 @@ class InternalPlayerActivity : AppCompatActivity() {
             // Сворачивание и выключение экрана: декодеры Amlogic и Tegra отпускают картинку
             // дольше 2 с по умолчанию, и Media3 останавливала плеер ошибкой (см. onPlayerError)
             .setDetachSurfaceTimeoutMs(DETACH_SURFACE_TIMEOUT_MS)
-            .setLoadControl(
-                DefaultLoadControl.Builder()
-                    .setTargetBufferBytes(playerBufferMb * 1024 * 1024)
-                    .build()
-            )
+            .setLoadControl(StreamLoadControl(playerBufferMb * 1024 * 1024))
+            // Раздача молчит — ждать (WaitForStreamPolicy), а Media3 через 10 минут загрузки закрывала
+            // плеер (8 отчётов 1.1.42). И «доиграл, но не кончился» — ошибка в длительности файла
+            .setStuckBufferingDetectionTimeoutMs(WAIT_FOREVER_MS)
+            .setStuckPlayingNotEndingTimeoutMs(WAIT_FOREVER_MS)
             .build()
             .also { exo ->
                 // Без автопереключения серий ExoPlayer встаёт в конце серии, а не уходит на
@@ -3734,6 +3784,9 @@ class InternalPlayerActivity : AppCompatActivity() {
                 reason == Player.MEDIA_ITEM_TRANSITION_REASON_SEEK
             ) {
                 lastStreamRestartAt = -1L
+                streamRestarts = 0
+                playerRestarts = 0
+                lastPlayerRestartAt = -1L
                 containerRetries = 0
             }
             skipRanges = emptyList()
@@ -3816,6 +3869,22 @@ class InternalPlayerActivity : AppCompatActivity() {
                 return
             }
 
+            // Плеер застрял или сломался не на дорожке (буфер полон, а играть нечего; поверхность не
+            // приняла кадр; выход звука), или декодер 4K споткнулся посреди фильма: собрать заново на
+            // том же месте. Раньше первое считалось сбоем видеодекодера и уводило в программный, а
+            // второе — сразу в libVLC
+            if (!usingVlc && (error.isPlayerFailure() || error.isMidPlaybackDecoderFailure())) {
+                if (lastPlayerRestartAt < 0 || lastPosition > lastPlayerRestartAt + RESTART_HELPED_MS) playerRestarts = 0
+                if (playerRestarts < MAX_PLAYER_RESTARTS) {
+                    playerRestarts++
+                    lastPlayerRestartAt = lastPosition
+                    reportDiagnostics(PlaybackDiagnostics.KIND_PLAYER_RESTART, "player failure at ${lastPosition / 1000}s, rebuilding", error)
+                    Log.w(TAG, "Player failure, rebuilding at ${lastPosition}ms: ${error.errorCodeName}")
+                    handler.post { restartPlayer("player failure") }
+                    return
+                }
+            }
+
             // What "combined" is supposed to mean. ExoPlayer's own decoder fallback only
             // covers a decoder that fails to *initialise*; a decoder that starts and then chokes
             // partway through — which is how MPEG-4 in AVI tends to fail — never reached the
@@ -3890,8 +3959,11 @@ class InternalPlayerActivity : AppCompatActivity() {
             // Контейнер «не распознан» у потока TorrServer: в отчётах это обычные MKV серий,
             // которые libVLC потом играл, — на входе были не те байты. Открыть заново (с
             // первыми байтами ответа в отчёте, чтобы понять, что приходит), потом — libVLC
+            // Туда же — те же мусорные байты, но дошедшие до разборщика: он падает на первых шагах
+            // или просит место за концом файла (416)
             if (!usingVlc &&
-                error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED &&
+                (error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED ||
+                        error.isOpeningDataError()) &&
                 containerRetries < MAX_CONTAINER_RETRIES &&
                 currentTorrTarget() != null
             ) {
@@ -3905,7 +3977,7 @@ class InternalPlayerActivity : AppCompatActivity() {
                 Log.w(TAG, "Container not recognized, reopening #$containerRetries")
                 handler.postDelayed({
                     if (!isFinishing && !stoppedInBackground) restartPlayer("container retry")
-                }, CONTAINER_RETRY_DELAY_MS)
+                }, CONTAINER_RETRY_DELAY_MS * containerRetries)
                 return
             }
 
@@ -3921,6 +3993,9 @@ class InternalPlayerActivity : AppCompatActivity() {
                 handler.post { finishAsCompleted() }
                 return
             }
+            // Прошлый перезапуск помог — это новая порча, а не та же: три попытки у каждой своей.
+            // Иначе длинный фильм с плохой раздачи на четвёртой уходил в libVLC, где Dolby Vision нет
+            if (lastStreamRestartAt >= 0 && lastPosition > lastStreamRestartAt + RESTART_HELPED_MS) streamRestarts = 0
             if (!usingVlc && streamRestarts < MAX_STREAM_RESTARTS && error.isMidStreamDataError()) {
                 // Прошлый перезапуск не продвинулся — порча на этом месте не проходит: дальше
                 // не в ту же точку, а с шагом вперёд (+10 с, +20 с)
@@ -3981,8 +4056,38 @@ class InternalPlayerActivity : AppCompatActivity() {
             val mime = (this as? ExoPlaybackException)?.rendererFormat?.sampleMimeType
             val retryable = isDecoderError() ||
                     errorCode == PlaybackException.ERROR_CODE_FAILED_RUNTIME_CHECK
-            return retryable && (mime == null || mime.startsWith("video/"))
+            return retryable && !hasCause<StuckPlayerException>() && (mime == null || mime.startsWith("video/"))
         }
+
+        private inline fun <reified T : Throwable> PlaybackException.hasCause(): Boolean =
+            generateSequence<Throwable>(this) { it.cause }.any { it is T }
+
+        /** Сломался сам плеер, а не рендерер дорожки: в ошибке нет формата, с которым не справились. */
+        private fun PlaybackException.isPlayerFailure(): Boolean = !isProgramStream() &&
+                (this as? ExoPlaybackException)?.rendererFormat == null && errorCode in setOf(
+            PlaybackException.ERROR_CODE_FAILED_RUNTIME_CHECK,
+            PlaybackException.ERROR_CODE_UNSPECIFIED,
+        )
+
+        /** Декодер уже показывал этот фильм и отказал; программный для 4K не выход. */
+        private fun PlaybackException.isMidPlaybackDecoderFailure(): Boolean =
+            isDecoderError() && isVideoFailure() && isAboveFullHd() && playbackInfo.hasFirstFrame
+
+        /** На старте, до первого кадра, разборщик получил не те байты, см. [containerRetries]. */
+        private fun PlaybackException.isOpeningDataError(): Boolean {
+            if (playbackInfo.hasFirstFrame || (player as? ExoPlayer)?.videoFormat != null) return false
+            val badRange = generateSequence<Throwable>(this) { it.cause }
+                .any { it is HttpDataSource.InvalidResponseCodeException && it.responseCode == 416 }
+            return badRange || errorCode == PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE ||
+                    (errorCode == PlaybackException.ERROR_CODE_IO_UNSPECIFIED && hasCause<Loader.UnexpectedLoaderException>())
+        }
+
+        /**
+         * DVD (.vob): Media3 сваливает все дорожки звука и субтитры диска в одну и спотыкается на
+         * мусоре. Перезапуски не помогут, libVLC такие файлы разбирает как надо.
+         */
+        private fun PlaybackException.isProgramStream(): Boolean =
+            player?.currentTracks?.groups?.any { it.getTrackFormat(0).containerMimeType == MimeTypes.VIDEO_PS } == true
 
         /** The offending track's mime and codec string, when the error carries a format. */
         private fun PlaybackException.formatDetail(): String? =
@@ -4020,7 +4125,7 @@ class InternalPlayerActivity : AppCompatActivity() {
          * Ошибка данных, а не сети и не декодера, — и уже посреди просмотра: файл открылся,
          * длительность известна, позиция ушла от начала.
          */
-        private fun PlaybackException.isMidStreamDataError(): Boolean =
+        private fun PlaybackException.isMidStreamDataError(): Boolean = !isProgramStream() &&
             errorCode in setOf(
                 PlaybackException.ERROR_CODE_IO_UNSPECIFIED,
                 PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED,
@@ -4049,7 +4154,7 @@ class InternalPlayerActivity : AppCompatActivity() {
         }
 
         private fun PlaybackException.isVlcWorthTrying(): Boolean =
-            isDecoderError() || isVideoFailure() || errorCode in setOf(
+            isDecoderError() || isVideoFailure() || isProgramStream() || hasCause<StuckPlayerException>() || errorCode in setOf(
                 PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED,
                 PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED,
             )

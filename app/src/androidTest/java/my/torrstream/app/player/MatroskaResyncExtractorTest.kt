@@ -115,6 +115,38 @@ class MatroskaResyncExtractorTest {
         assertEquals(intact.audioSamples, r.audioSamples)
     }
 
+    /**
+     * Размер элемента 3 ГБ (13 отчётов 1.1.42): пропуск с отрицательной длиной портит сам ввод, и
+     * искать кластер можно только на новом.
+     */
+    @Test
+    fun hugeElementSizeReopensAndSkipsToNextCluster() {
+        val data = sample.copyOf()
+        val (_, sizeLength) = vint(data, clusterStarts(data)[10] + CLUSTER_ID.size)
+        // Первым в кластере — Void (EC) с 8-байтовым размером 0xC0000000
+        val at = clusterStarts(data)[10] + CLUSTER_ID.size + sizeLength
+        byteArrayOf(0xEC.toByte(), 1, 0, 0, 0, 0xC0.toByte(), 0, 0, 0).copyInto(data, at)
+        assertPlainFails(data)
+
+        val r = extract(data, guarded())
+        assertTrue("lost at most one cluster", r.videoSamples >= intact.videoSamples - 25)
+        assertTrue(r.videoSamples < intact.videoSamples)
+    }
+
+    /** То же в последнем кластере: дальше кластеров нет — конец фильма, а не круги по файлу. */
+    @Test
+    fun hugeElementSizeInLastCluster() {
+        val data = sample.copyOf()
+        val last = clusterStarts(data).last()
+        val (_, sizeLength) = vint(data, last + CLUSTER_ID.size)
+        byteArrayOf(0xEC.toByte(), 1, 0, 0, 0, 0xC0.toByte(), 0, 0, 0)
+            .copyInto(data, last + CLUSTER_ID.size + sizeLength)
+        assertPlainFails(data)
+
+        val r = extract(data, guarded())
+        assertTrue(r.videoSamples >= intact.videoSamples - 25)
+    }
+
     /** Поток оборвался раньше заявленной длины — не конец фильма: ошибка уходит плееру. */
     @Test
     fun truncatedStreamIsNotTreatedAsEnd() {

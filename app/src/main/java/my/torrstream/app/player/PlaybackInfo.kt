@@ -198,6 +198,10 @@ class PlaybackInfo : AnalyticsListener {
 
     // region вывод
 
+    /** Плеер после последней сборки уже показал кадр. */
+    val hasFirstFrame: Boolean
+        get() = firstFrameAtMs >= 0
+
     /** Звук ушёл на выход как есть (AC3/DTS ресиверу), без декодера на устройстве. */
     val passthrough: Boolean
         get() = audioTrack?.let { !isPcm(it.encoding) } == true

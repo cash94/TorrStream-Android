@@ -31,6 +31,12 @@ import androidx.media3.exoplayer.SeekParameters
  * - Если после выключения/включения плеер завис в BUFFERING при полном буфере (Realtek, примерно
  *   каждый третий раз) — толчок перемоткой на ту же точку, не больше [MAX_NUDGES] раз подряд.
  *
+ * - Перемотка на ходу защёлку НЕ взводит: выход она уже открыла заново сама. Второе открытие через
+ *   0,1–0,4 с после первого ТВ TCL, Xiaomi и приставки Amlogic не переживали — выход вставал, и через
+ *   10 с плеер уходил с битстрима на PCM (большая часть из 20 таких отчётов 1.1.42).
+ * - Встал после выключения/включения и без перемотки (позиция не идёт [STALL_MS]) — толчок
+ *   перемоткой на ту же точку, и до конца просмотра больше не пересоздаём: устройство этого не терпит.
+ *
  * Из Just+ Player (PlayerActivity: audioRestartPending / restartPassthroughAudio, Unlicense).
  * Только для прямого вывода: PCM этим не страдает.
  */
@@ -50,6 +56,11 @@ class PassthroughRestart(
     private var nudgedThisReselect = false
     private var released = false
 
+    /** Пересоздание выхода здесь вешает звук — больше не пробуем. */
+    private var disabled = false
+    private var stallPosition = 0L
+
+    private val stallRunnable = Runnable { checkStall() }
     private val restartRunnable = Runnable { restart() }
     private val rebufferArm = Runnable { pending = true }
     private val wedgeRunnable = Runnable { nudgeWedged() }
@@ -62,6 +73,7 @@ class PassthroughRestart(
         handler.removeCallbacks(restartRunnable)
         handler.removeCallbacks(rebufferArm)
         handler.removeCallbacks(wedgeRunnable)
+        handler.removeCallbacks(stallRunnable)
     }
 
     override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
@@ -69,6 +81,7 @@ class PassthroughRestart(
         // Отложенное сработало бы уже на паузе — ровно то, чего нельзя
         handler.removeCallbacks(restartRunnable)
         handler.removeCallbacks(wedgeRunnable)
+        handler.removeCallbacks(stallRunnable)
         pending = true
     }
 
@@ -77,9 +90,12 @@ class PassthroughRestart(
         newPosition: Player.PositionInfo,
         reason: Int,
     ) {
-        // Перемотка сбросила выход — ресиверу, может, надо захватиться заново. Только внутри серии:
-        // у новой серии свой свежий выход
-        if (reason == Player.DISCONTINUITY_REASON_SEEK && oldPosition.mediaItemIndex == newPosition.mediaItemIndex) {
+        handler.removeCallbacks(stallRunnable)
+        // Перемотка на паузе: новый выход простоит незапущенным, и ресиверу надо будет захватиться
+        // заново. Только внутри серии: у новой серии свой свежий выход
+        if (reason == Player.DISCONTINUITY_REASON_SEEK && !player.playWhenReady &&
+            oldPosition.mediaItemIndex == newPosition.mediaItemIndex
+        ) {
             pending = true
         }
     }
@@ -129,10 +145,24 @@ class PassthroughRestart(
         Log.i(TAG, "audio reselect: restore")
         player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
             .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, false).build()
+        stallPosition = player.currentPosition
+        handler.removeCallbacks(stallRunnable)
+        handler.postDelayed(stallRunnable, STALL_MS)
+    }
+
+    /** Выход открыт заново, плеер «играет», а позиция стоит: так Media3 сдалась бы через 10 с. */
+    private fun checkStall() {
+        if (released || !player.isPlaying) return
+        val position = player.currentPosition
+        if (position - stallPosition >= STALL_MIN_PROGRESS_MS) return
+        disabled = true
+        pending = false
+        Log.w(TAG, "audio output stalled after reselect, seeking in place; no more reselects")
+        seekInPlace(position)
     }
 
     private fun restart() {
-        if (released || !isPassthrough() || !player.currentTracks.isTypeSelected(C.TRACK_TYPE_AUDIO)) return
+        if (released || disabled || !isPassthrough() || !player.currentTracks.isTypeSelected(C.TRACK_TYPE_AUDIO)) return
         // Временные помехи — ждать, а не бросать: иначе защёлка потрачена, а повторить некому
         if (inFlight || !player.isPlaying) {
             if (retries < MAX_RETRIES) {
@@ -158,6 +188,10 @@ class PassthroughRestart(
         nudges++
         nudgedThisReselect = true
         Log.w(TAG, "reselect wedged: $ahead ms ahead, nudge $nudges/$MAX_NUDGES")
+        seekInPlace(position)
+    }
+
+    private fun seekInPlace(position: Long) {
         // Та же точка — пустая операция; без EXACT миллисекунда назад уйдёт к прошлому ключевому кадру
         val previous = player.seekParameters
         player.setSeekParameters(SeekParameters.EXACT)
@@ -173,5 +207,7 @@ class PassthroughRestart(
         const val WEDGE_MS = 500L
         const val WEDGE_MIN_AHEAD_MS = 5_000L
         const val MAX_NUDGES = 2
+        const val STALL_MS = 3_000L
+        const val STALL_MIN_PROGRESS_MS = 1_000L
     }
 }
