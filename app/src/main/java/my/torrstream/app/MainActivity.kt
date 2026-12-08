@@ -2706,7 +2706,7 @@ class MainActivity : BaseActivity(),
                 }
             } else {
                 // Create new state
-                val playlist = try {
+                val queue = try {
                     when {
                         // auto_next=false (веб: «Переключать серии автоматически» выключено):
                         // встроенный плеер список серий получает, но сам их не листает;
@@ -2722,8 +2722,13 @@ class MainActivity : BaseActivity(),
                     logDebug("Error converting playlist: ${e.message}")
                     listOf(playerStateManager.convertJsonToPlaylistItem(jsonObject))
                 }
+                // Запускаемого файла в списке нет — список чужой (веб прислал серии прошлого
+                // сериала): играем то, что просили, а не первую серию из него
+                val foundIndex = queue.indexOfFirst { it.url == videoUrl }
+                val playlist = if (foundIndex >= 0) queue
+                else listOf(playerStateManager.convertJsonToPlaylistItem(jsonObject))
                 // safe start index
-                val currentIndex = playlist.indexOfFirst { it.url == videoUrl }.coerceAtLeast(0)
+                val currentIndex = foundIndex.coerceAtLeast(0)
                 // fill required extras
                 val extras = mutableMapOf<String, Any>().apply {
                     put("isIPTV", isIPTV)

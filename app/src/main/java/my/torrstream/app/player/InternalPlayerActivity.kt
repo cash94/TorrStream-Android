@@ -4235,6 +4235,23 @@ class InternalPlayerActivity : AppCompatActivity() {
         super.finish()
     }
 
+    /**
+     * Плеер ещё жив (свернули кнопкой «Домой», приложение открыли заново), а запускают другое
+     * видео: singleTask отдаёт его сюда, в прежний экземпляр. Без этого он продолжал бы играть
+     * то, чем его открыли в первый раз. Пересоздаём целиком — состояние плеера привязано к видео.
+     */
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        // Прежнее видео не поднимать (onStart) и место в нём не переносить
+        stoppedInBackground = false
+        resumeIndex = null
+        resumePositionMs = null
+        handler.removeCallbacksAndMessages(null)
+        releasePlayer()
+        recreate()
+    }
+
     override fun onStart() {
         super.onStart()
         if (!stoppedInBackground) return
