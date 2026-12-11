@@ -259,6 +259,7 @@
     <string name="player_diag_audio_silent">Звуковой выход открыт, но не играет</string>
     <string name="player_diag_no_output">Звуковой выход не открыт</string>
     <string name="player_diag_underruns">Обрывы звука: %1$d</string>
+    <string name="player_diag_read_ahead">Упреждающий буфер: %1$d из %2$d МБ, %3$.1f МБ/с, переподключений: %4$d</string>
     <string name="player_diag_dropped">Потеряно кадров: %1$d</string>
     <string name="player_diag_volume">Громкость системы: %1$d из %2$d</string>
     <string name="player_diag_volume_zero">Громкость системы: 0 из %2$d — звук выключен</string>

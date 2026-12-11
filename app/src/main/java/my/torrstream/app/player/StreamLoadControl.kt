@@ -16,6 +16,11 @@ import androidx.media3.exoplayer.upstream.DefaultAllocator
  * сдаётся («stuck buffering and not loading», 7 отчётов 1.1.42), а плеер принимал это за сбой
  * декодера. Пока играть нечего, даём набрать ещё — до [EXTRA_BYTES] сверх предела и пока в куче есть
  * место.
+ *
+ * Старт и перемотка — с первой секунды загруженного, а не с 2,5 с, как по умолчанию: данные из
+ * упреждающего буфера приходят со скоростью памяти, а с сервера лишние полторы секунды ожидания на
+ * каждой перемотке заметны. После остановки на подгрузку ждём, как и раньше, 5 с — иначе на
+ * медленной раздаче показ дёргается короткими остановками.
  */
 @OptIn(UnstableApi::class)
 class StreamLoadControl private constructor(
@@ -27,7 +32,7 @@ class StreamLoadControl private constructor(
     DEFAULT_MIN_BUFFER_FOR_LOCAL_PLAYBACK_MS,
     DEFAULT_MAX_BUFFER_MS,
     DEFAULT_MAX_BUFFER_FOR_LOCAL_PLAYBACK_MS,
-    DEFAULT_BUFFER_FOR_PLAYBACK_MS,
+    START_PLAYBACK_MS,
     DEFAULT_BUFFER_FOR_PLAYBACK_FOR_LOCAL_PLAYBACK_MS,
     DEFAULT_BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS,
     DEFAULT_BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_FOR_LOCAL_PLAYBACK_MS,
@@ -55,6 +60,7 @@ class StreamLoadControl private constructor(
     private companion object {
         /** Запас меньше этого — играть нечего (порог Media3 для «застрял» — 0,5 с). */
         const val STARVING_US = 1_000_000L
+        const val START_PLAYBACK_MS = 1_000
         const val EXTRA_BYTES = 64 * 1024 * 1024
         const val HEAP_RESERVE_BYTES = 48L * 1024 * 1024
     }

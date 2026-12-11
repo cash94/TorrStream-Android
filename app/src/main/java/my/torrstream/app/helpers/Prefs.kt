@@ -191,7 +191,7 @@ object Prefs {
             .takeIf { it in PLAYER_SUBTITLE_SCALES.indices } ?: PLAYER_SUBTITLE_SIZE_DEFAULT
         set(value) = appPrefs.edit { putInt(PLAYER_SUBTITLE_SIZE_KEY, value) }
 
-    /** Built-in player: how much of the stream ExoPlayer keeps buffered, in megabytes. */
+    /** Встроенный плеер: размер упреждающего буфера (кольца вне кучи), МБ. */
     var Context.playerBufferMb: Int
         get() = appPrefs.getInt(PLAYER_BUFFER_KEY, PLAYER_BUFFER_DEFAULT_MB)
         set(value) = appPrefs.edit { putInt(PLAYER_BUFFER_KEY, value) }

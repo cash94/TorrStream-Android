@@ -264,6 +264,7 @@
     <string name="player_diag_audio_silent">Audio output is open but not playing</string>
     <string name="player_diag_no_output">Audio output is not open</string>
     <string name="player_diag_underruns">Audio dropouts: %1$d</string>
+    <string name="player_diag_read_ahead">Read-ahead buffer: %1$d of %2$d MB, %3$.1f MB/s, reconnects: %4$d</string>
     <string name="player_diag_dropped">Dropped frames: %1$d</string>
     <string name="player_diag_volume">System volume: %1$d of %2$d</string>
     <string name="player_diag_volume_zero">System volume: 0 of %2$d — sound is muted</string>

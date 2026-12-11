@@ -266,6 +266,9 @@ class InternalPlayerActivity : AppCompatActivity() {
         private const val SEEK_HOLD_RESET_MS = 260L
         private const val SEEK_OVERLAY_HIDE_MS = 800L
         private const val PROGRESS_TICK_MS = 500L
+        private const val MB_BYTES = 1024 * 1024
+        /** Рабочий запас ExoPlayer; поток держит кольцо (см. ringBudgetBytes). */
+        private const val EXO_BUFFER_MB = 32
         private const val CONTROLS_TIMEOUT_MS = 5_000L
 
         /** После перемотки панель живёт дольше: промахнулся — поправишь, не вызывая её заново. */
@@ -439,6 +442,15 @@ class InternalPlayerActivity : AppCompatActivity() {
 
     /** Что выбрал плеер для звука и видео и что с ними было — «Диагностика» и отчёты. */
     private val playbackInfo = PlaybackInfo()
+
+    /**
+     * Упреждающий буфер вне кучи Java ([ReadAheadDataSource]): переживает пересборку плеера (в ту же
+     * точку — из памяти), память отдаётся при сворачивании и выходе.
+     */
+    private val readAhead = ReadAheadPool({ RingMemories.allocate(this, ringBudgetBytes()) }) { message ->
+        Log.i("ReadAhead", message)
+        playbackInfo.event("read-ahead: $message")
+    }
     private val startedAt = SystemClock.elapsedRealtime()
 
     /** Set when the player is rebuilt (buffer change) so playback resumes where it left off. */
@@ -1347,7 +1359,8 @@ class InternalPlayerActivity : AppCompatActivity() {
      */
     private fun showDiagnosticsPanel(focusIndex: Int = -1) {
         val info = if (usingVlc) listOf(getString(R.string.player_diag_engine, "libVLC"))
-        else playbackInfo.lines(this, "ExoPlayer · Media3 ${androidx.media3.common.MediaLibraryInfo.VERSION}")
+        else playbackInfo.lines(this, "ExoPlayer · Media3 ${androidx.media3.common.MediaLibraryInfo.VERSION}") +
+                listOfNotNull(readAheadLine())
         val problems = listOf(
             "no_audio" to R.string.player_report_no_audio,
             "no_video" to R.string.player_report_no_video,
@@ -1432,6 +1445,8 @@ class InternalPlayerActivity : AppCompatActivity() {
     private fun applyBufferSize(megabytes: Int) {
         if (megabytes == playerBufferMb) return
         playerBufferMb = megabytes
+        // Кольцо другого размера — выделить заново
+        readAhead.release()
         restartPlayer("${megabytes}MB buffer")
     }
 
@@ -1513,9 +1528,12 @@ class InternalPlayerActivity : AppCompatActivity() {
      */
     private fun updateStatusLine(positionMs: Long, durationMs: Long) {
         val p = player ?: return
-        val aheadSec = ((p.bufferedPosition - positionMs) / 1000L).coerceAtLeast(0L)
+        // Впереди: что уже у ExoPlayer плюс что скачано в кольцо сверх того (по среднему битрейту)
+        val ring = readAheadFor(p, durationMs)
+        val aheadSec = ((p.bufferedPosition - positionMs).coerceAtLeast(0L) + (ring?.first ?: 0L)) / 1000L
+        val bufferText = formatBufferAhead(aheadSec) + (ring?.let { " · ${it.second}%" } ?: "")
         val stats = mutableListOf(
-            HudStat(getString(R.string.player_hud_buffer), formatBufferAhead(aheadSec), bufferColor(aheadSec)),
+            HudStat(getString(R.string.player_hud_buffer), bufferText, bufferColor(aheadSec)),
         )
         if (durationMs > 0) {
             val leftMs = (durationMs - positionMs).coerceAtLeast(0L)
@@ -1556,6 +1574,35 @@ class InternalPlayerActivity : AppCompatActivity() {
             sb.setSpan(StyleSpan(Typeface.BOLD), from, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         }
         return sb
+    }
+
+    /**
+     * «Буфер» в настройках — размер кольца: в нём подушка на провалы раздачи. Самому ExoPlayer
+     * остаётся постоянный рабочий запас на разбор дорожек ([EXO_BUFFER_MB]): из кольца он добирает
+     * со скоростью памяти, держать больше ему незачем.
+     */
+    private fun ringBudgetBytes(): Long = playerBufferMb.toLong() * MB_BYTES
+
+    /** Кольцо упреждающего буфера у этого файла: сколько мс показа в нём впереди и насколько оно полно. */
+    private fun readAheadFor(p: Player, durationMs: Long): Pair<Long, Int>? {
+        if (usingVlc || durationMs <= 0) return null
+        val stats = readAhead.stats() ?: return null
+        if (stats.total <= 0 || stats.key != p.currentMediaItem?.localConfiguration?.uri?.toString()) return null
+        val ms = stats.aheadBytes * durationMs / stats.total
+        val percent = (stats.aheadBytes * 100 / stats.aheadLimit).coerceIn(0, 100).toInt()
+        return ms to percent
+    }
+
+    private fun readAheadLine(): String? {
+        if (usingVlc) return null
+        val s = readAhead.stats() ?: return null
+        return getString(
+            R.string.player_diag_read_ahead,
+            (s.aheadBytes / MB_BYTES).toInt(),
+            s.capacity / MB_BYTES,
+            s.bytesPerSecond / 1_000_000f,
+            s.reconnects,
+        )
     }
 
     private fun bufferColor(aheadSec: Long) = when {
@@ -3300,7 +3347,17 @@ class InternalPlayerActivity : AppCompatActivity() {
                     player = diagnosticsPlayer(),
                     torrServer = target?.first,
                     torrHeaders = torrHeaders,
-                    playback = if (usingVlc) null else playbackInfo.toJson(this),
+                    playback = if (usingVlc) null else playbackInfo.toJson(this).also { json ->
+                        readAhead.stats()?.let { s ->
+                            json.put("readAhead", JSONObject().apply {
+                                put("capacity", s.capacity)
+                                put("ahead", s.aheadBytes)
+                                put("bytesPerSecond", s.bytesPerSecond)
+                                put("reconnects", s.reconnects)
+                                put("state", s.state)
+                            })
+                        }
+                    },
                     problem = problem,
                     probeUrl = if (probeStream) currentStreamUrl() else null,
                 ),
@@ -3523,14 +3580,14 @@ class InternalPlayerActivity : AppCompatActivity() {
             .setMediaSourceFactory(
                 // Сбой открытия — из первого чтения, чтобы повтор шёл с нужного места
                 // (DeferredOpenDataSource)
-                ass.mediaSourceFactory(DeferredOpenDataSource.Factory(DefaultDataSource.Factory(this, httpFactory)))
+                ass.mediaSourceFactory(DeferredOpenDataSource.Factory(
+                    DefaultDataSource.Factory(this, ReadAheadDataSource.Factory(readAhead, httpFactory))
+                ))
             )
-            // How much of the stream is held in memory. LoadControl is fixed at build time, so
-            // changing this setting rebuilds the player (see applyBufferSize).
             // Сворачивание и выключение экрана: декодеры Amlogic и Tegra отпускают картинку
             // дольше 2 с по умолчанию, и Media3 останавливала плеер ошибкой (см. onPlayerError)
             .setDetachSurfaceTimeoutMs(DETACH_SURFACE_TIMEOUT_MS)
-            .setLoadControl(StreamLoadControl(playerBufferMb * 1024 * 1024))
+            .setLoadControl(StreamLoadControl(EXO_BUFFER_MB * MB_BYTES))
             // Раздача молчит — ждать (WaitForStreamPolicy), а Media3 через 10 минут загрузки закрывала
             // плеер (8 отчётов 1.1.42). И «доиграл, но не кончился» — ошибка в длительности файла
             .setStuckBufferingDetectionTimeoutMs(WAIT_FOREVER_MS)
@@ -3976,6 +4033,8 @@ class InternalPlayerActivity : AppCompatActivity() {
                 )
                 Log.w(TAG, "Container not recognized, reopening #$containerRetries")
                 handler.postDelayed({
+                    // В кольце те же байты, что не разобрались, — взять заново с сервера
+                    readAhead.invalidate()
                     if (!isFinishing && !stoppedInBackground) restartPlayer("container retry")
                 }, CONTAINER_RETRY_DELAY_MS * containerRetries)
                 return
@@ -4013,7 +4072,11 @@ class InternalPlayerActivity : AppCompatActivity() {
                 lastStreamRestartAt = startAt ?: lastPosition
                 Log.w(TAG, "Stream data error mid-playback, restarting at ${startAt ?: lastPosition}ms: ${error.errorCodeName}")
                 App.toast(R.string.player_stream_restart, false)
-                handler.post { restartPlayer("stream restart", startAt) }
+                handler.post {
+                    // Испорченное могло лечь в кольцо — перечитать с сервера
+                    readAhead.invalidate()
+                    restartPlayer("stream restart", startAt)
+                }
                 return
             }
 
@@ -4287,6 +4350,8 @@ class InternalPlayerActivity : AppCompatActivity() {
             stoppedInBackground = true
         }
         releasePlayer()
+        // Свёрнутым сотни мегабайт не держать
+        readAhead.release()
         super.onStop()
     }
 
@@ -4294,6 +4359,7 @@ class InternalPlayerActivity : AppCompatActivity() {
         unregisterAudioDeviceCallback()
         handler.removeCallbacksAndMessages(null)
         releasePlayer()
+        readAhead.release()
         super.onDestroy()
     }
 

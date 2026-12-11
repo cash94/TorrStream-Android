@@ -259,6 +259,7 @@
     <string name="player_diag_audio_silent">Звуковий вихід відкритий, але не грає</string>
     <string name="player_diag_no_output">Звуковий вихід не відкритий</string>
     <string name="player_diag_underruns">Обриви звуку: %1$d</string>
+    <string name="player_diag_read_ahead">Випереджальний буфер: %1$d з %2$d МБ, %3$.1f МБ/с, перепідключень: %4$d</string>
     <string name="player_diag_dropped">Втрачено кадрів: %1$d</string>
     <string name="player_diag_volume">Гучність системи: %1$d з %2$d</string>
     <string name="player_diag_volume_zero">Гучність системи: 0 з %2$d — звук вимкнено</string>
