@@ -33,7 +33,7 @@ public class Http {
 
     private Request.Builder getReqBuilder(String url, JSONObject headers) {
         Log.d("LampaHttp.RB", url);
-        String ua = HttpHelper.userAgent;
+        String ua = HttpHelper.webUserAgent();
         Request.Builder rb = new Request.Builder().url(url);
         if (headers != null) {
             Iterator<String> keys = headers.keys();

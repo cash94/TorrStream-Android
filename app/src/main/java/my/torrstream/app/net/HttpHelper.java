@@ -1,5 +1,6 @@
 package my.torrstream.app.net;
 
+import android.content.Context;
 import android.net.Uri;
 import android.os.Build;
 
@@ -43,9 +44,13 @@ import java.util.zip.GZIPInputStream;
 import java.util.zip.InflaterInputStream;
 
 import okhttp3.ConnectionSpec;
+import okhttp3.Interceptor;
 import okhttp3.OkHttpClient;
 import okhttp3.Protocol;
+import okhttp3.Request;
+import my.torrstream.app.App;
 import my.torrstream.app.helpers.Helpers;
+import my.torrstream.app.helpers.Prefs;
 
 /**
  * Provides a set of general helper methods that can be used in web-based communication.
@@ -61,6 +66,48 @@ public class HttpHelper {
      */
     public static String userAgent = "Mozilla/5.0";
 
+    private static final String PREF_WEB_UA = "web_user_agent";
+    private static boolean savedUaLoaded = false;
+
+    /**
+     * UA WebView — тот, что в «Об устройстве». Запоминаем на устройстве: фоновые задания
+     * (каналы Android TV) поднимают процесс без активности и WebView.
+     */
+    public static synchronized void rememberWebUserAgent(String ua) {
+        userAgent = ua;
+        savedUaLoaded = true;
+        try {
+            App.Companion.getContext().getSharedPreferences(Prefs.APP_PREFERENCES, Context.MODE_PRIVATE)
+                    .edit().putString(PREF_WEB_UA, ua).apply();
+        } catch (Exception ignore) {
+        }
+    }
+
+    /** UA WebView этого процесса или сохранённый при прошлом запуске */
+    public static synchronized String webUserAgent() {
+        if (!savedUaLoaded) {
+            savedUaLoaded = true;
+            try {
+                String saved = App.Companion.getContext()
+                        .getSharedPreferences(Prefs.APP_PREFERENCES, Context.MODE_PRIVATE)
+                        .getString(PREF_WEB_UA, null);
+                if (saved != null && !saved.isEmpty()) userAgent = saved;
+            } catch (Exception ignore) {
+            }
+        }
+        return userAgent;
+    }
+
+    /** Запросам без своего User-Agent — UA WebView вместо «okhttp/3.12.13» */
+    public static final Interceptor USER_AGENT_INTERCEPTOR = chain -> {
+        Request request = chain.request();
+        String ua = webUserAgent();
+        if (request.header("User-Agent") == null && ua != null && !ua.isEmpty()) {
+            request = request.newBuilder().header("User-Agent", ua).build();
+        }
+        return chain.proceed(request);
+    };
+
     private static InetAddress getByIp(String host) {
         try {
             return InetAddress.getByName(host);
@@ -72,6 +119,7 @@ public class HttpHelper {
 
     public static OkHttpClient getOkHttpClient(int timeout) {
         OkHttpClient.Builder builder = new OkHttpClient.Builder();
+        builder.addInterceptor(USER_AGENT_INTERCEPTOR);
         if (Http.isDisableH2()) {
             Http.disableH2(false);
             builder.protocols(Collections.singletonList(Protocol.HTTP_1_1));

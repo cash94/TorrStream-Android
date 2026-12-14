@@ -107,7 +107,9 @@ object TMDB {
     // Quad9 over HTTPS resolver
     fun startWithQuad9DNS(): OkHttpClient {
 
-        val bootstrapClient = OkHttpClient.Builder().build()
+        val bootstrapClient = OkHttpClient.Builder()
+            .addInterceptor(HttpHelper.USER_AGENT_INTERCEPTOR)
+            .build()
         val okUrl = HttpUrl.parse("https://dns.quad9.net/dns-query")
 
         var dns: Dns? = okUrl?.let {

@@ -446,7 +446,7 @@ class MainActivity : BaseActivity(),
 
     override fun onBrowserInitCompleted() {
         browserInitComplete = true
-        HttpHelper.userAgent = browser?.getUserAgentString() + " lampa_client"
+        HttpHelper.rememberWebUserAgent(browser?.getUserAgentString() + " lampa_client")
         browser?.apply {
             setUserAgentString(HttpHelper.userAgent)
             setBackgroundColor(ContextCompat.getColor(baseContext, R.color.lampa_background))
