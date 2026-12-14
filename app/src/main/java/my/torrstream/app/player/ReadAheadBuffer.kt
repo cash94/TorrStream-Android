@@ -55,6 +55,7 @@ data class ReadAheadStats(
  */
 class ReadAheadPool(
     private val memoryProvider: () -> RingMemory?,
+    private val keepAliveMs: Long = ReadAheadSession.KEEPALIVE_MS,
     private val log: (String) -> Unit = {},
 ) {
     private var memory: RingMemory? = null
@@ -102,7 +103,7 @@ class ReadAheadPool(
         }
         if (mem == null) return null
         session?.close()
-        val s = ReadAheadSession(key, total, position, mem, upstream, reopen, isFatal, meta, log)
+        val s = ReadAheadSession(key, total, position, mem, upstream, reopen, isFatal, meta, log, keepAliveMs)
         val reader = s.attach(position) ?: return null.also { session = null }
         session = s
         s.start()
@@ -159,7 +160,9 @@ class ReadAheadSession internal constructor(
     /** Адаптеру: адрес после переадресаций и заголовки ответа. */
     val meta: Any?,
     private val log: (String) -> Unit,
+    keepAliveMs: Long = KEEPALIVE_MS,
 ) {
+    private val keepAliveNanos = TimeUnit.MILLISECONDS.toNanos(keepAliveMs)
     class Reader internal constructor(@Volatile var position: Long)
 
     /** Соединение потока загрузки; трогает только он (stats смотрит, есть ли). */
@@ -279,7 +282,8 @@ class ReadAheadSession internal constructor(
             key = key,
             total = total,
             capacity = capacity,
-            aheadBytes = (end - floor).coerceAtLeast(0),
+            // Дочитанное на паузе (KEEPALIVE) может чуть превысить предел — в ХУДе это 100 %
+            aheadBytes = (end - floor).coerceIn(0, minOf(capacity - backKeep, total - floor).coerceAtLeast(1)),
             aheadLimit = minOf(capacity - backKeep, total - floor).coerceAtLeast(1),
             bytesPerSecond = rate(),
             reconnects = reconnects,
@@ -376,6 +380,7 @@ class ReadAheadSession internal constructor(
      * скачан до конца). Пока места нет или читают мимо кольца — ждёт.
      */
     private fun waitForRoom(): Int = lock.withLock {
+        val stalledAt = System.nanoTime()
         while (!closed && end < total) {
             val pausedByPassthrough = readers.isEmpty() && passthroughs > 0
             val room = floor() - backKeep + capacity - end
@@ -383,9 +388,19 @@ class ReadAheadSession internal constructor(
                 val index = (end % capacity).toInt()
                 return minOf(room, (capacity - index).toLong(), total - end, CHUNK.toLong()).toInt()
             }
+            // Кольцо полно (пауза): соединение без чтения сервер или прокси со временем рвут, а
+            // мёртвое заметили бы только после паузы — когда кольцо уже доедено. Раз в
+            // keepAliveMs дочитываем немного за счёт половины запаса позади: читатель на сервере
+            // жив, обрыв переподключится ещё на паузе
+            if (!pausedByPassthrough && System.nanoTime() - stalledAt >= keepAliveNanos &&
+                room + backKeep / 2 >= KEEPALIVE_BYTES
+            ) {
+                val index = (end % capacity).toInt()
+                return minOf(KEEPALIVE_BYTES.toLong(), (capacity - index).toLong(), total - end).toInt()
+            }
             sampleRate()
             // С таймаутом — чтобы скорость в ХУДе падала до нуля, пока стоим
-            changed.awaitNanos(1_000_000_000L)
+            changed.awaitNanos(minOf(1_000_000_000L, keepAliveNanos))
         }
         0
     }
@@ -422,6 +437,9 @@ class ReadAheadSession internal constructor(
         const val MAX_BACK_KEEP = 64 * 1024 * 1024
         const val FIRST_BACKOFF_MS = 500L
         const val MAX_BACKOFF_MS = 5_000L
+        /** Пауза с полным кольцом: раз в столько дочитать [KEEPALIVE_BYTES], чтобы соединение жило. */
+        const val KEEPALIVE_MS = 20_000L
+        const val KEEPALIVE_BYTES = 64 * 1024
         private const val RATE_SAMPLES = 6
     }
 }

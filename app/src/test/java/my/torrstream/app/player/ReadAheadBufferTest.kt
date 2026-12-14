@@ -128,6 +128,42 @@ class ReadAheadBufferTest {
     }
 
     @Test
+    fun keepsConnectionAliveWhilePausedWithFullRing() {
+        // Сервер (или прокси) закрывает соединение, из которого не читали дольше 50 мс
+        val server = FakeServer(total = 30L * 1024 * 1024, seed = 11)
+        val open = { from: Long ->
+            val up = server.open(from)
+            object : ReadAheadUpstream {
+                var last = System.nanoTime()
+                override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+                    if (System.nanoTime() - last > 50_000_000L) return -1
+                    return up.read(buffer, offset, length).also { last = System.nanoTime() }
+                }
+
+                override fun close() = up.close()
+            }
+        }
+        val pool = ReadAheadPool({ HeapRing(2 * 1024 * 1024) }, keepAliveMs = 100)
+        val (s, r) = pool.adopt("file", server.total, 0, open(0), open, { false })!!
+        readAll(s, r, 100_000)
+        // Читатель стоит (пауза): дождаться полного кольца
+        var stats = s.stats()
+        for (i in 0 until 100) {
+            if (stats.aheadBytes >= stats.aheadLimit) break
+            Thread.sleep(20)
+            stats = s.stats()
+        }
+        assertEquals(stats.aheadLimit, stats.aheadBytes)
+        // Без чтений на паузе обрыв заметили бы только после неё; с ними — переподключение сейчас
+        val opens = server.opens.get()
+        Thread.sleep(1500)
+        assertTrue("reconnected while paused: ${server.opens.get()} > $opens", server.opens.get() > opens)
+        // Дочитанное на паузе не затёрло непрочитанное
+        readAll(s, r, server.total)
+        pool.release()
+    }
+
+    @Test
     fun pausesWhileReadingPastTheRing() {
         val server = FakeServer(total = 50L * 1024 * 1024, seed = 5)
         val pool = pool(8 * 1024 * 1024)
