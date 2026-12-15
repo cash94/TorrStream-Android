@@ -28,8 +28,15 @@ object HudStyle {
     const val DEFAULT_FOCUS_COLOR = 0xFFFF8C00.toInt()
 
     private const val RING_DP = 3f
-    private const val TRACK_COLOR = 0xFF3A3A4A.toInt()  // #seek-slider
-    private const val THUMB_COLOR = 0xFFE7E4E4.toInt()  // ::-webkit-slider-thumb
+    /** Дорожка перемотки, #seek-slider веб-плеера. */
+    const val SEEK_TRACK_COLOR = 0xFF3A3A4A.toInt()
+    /** Ползунок перемотки, ::-webkit-slider-thumb. */
+    const val SEEK_THUMB_COLOR = 0xFFE7E4E4.toInt()
+    /**
+     * Неактивные метки глав: светлая отметка на тёмной дорожке.
+     * Сама дорожка (#3A3A4A) их не читает, акцент темы — только у текущей главы.
+     */
+    const val SEEK_MARKER_COLOR = 0xFFB7B7C2.toInt()
 
     /** «#ff8c00» (или «#f80») из веба; всё, что не разобрать, — цвет по умолчанию. */
     fun parseColor(raw: String?): Int {
@@ -84,19 +91,19 @@ object HudStyle {
     fun seekTrack(context: Context, focusColor: Int): Drawable {
         val ring = context.dp(RING_DP)
         val trackRadius = context.dp(2f).toFloat()
-        val focused = rect(TRACK_COLOR, trackRadius).apply {
+        val focused = rect(SEEK_TRACK_COLOR, trackRadius).apply {
             // Обводка GradientDrawable рисуется внутри границ — это и есть кольцо вокруг дорожки
             setStroke(ring, focusColor)
             cornerRadius = trackRadius + ring
         }
-        val normal = InsetDrawable(rect(TRACK_COLOR, trackRadius), ring)
+        val normal = InsetDrawable(rect(SEEK_TRACK_COLOR, trackRadius), ring)
         return StateListDrawable().apply {
             addState(intArrayOf(android.R.attr.state_focused), focused)
             addState(intArrayOf(), normal)
         }
     }
 
-    fun seekThumb(context: Context): Drawable = oval(THUMB_COLOR).apply {
+    fun seekThumb(context: Context): Drawable = oval(SEEK_THUMB_COLOR).apply {
         val size = HudScale.seekThumbPx(context)
         setSize(size, size)
     }

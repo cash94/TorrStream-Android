@@ -123,6 +123,7 @@ class AssSubtitles(context: Context) {
 
     /** Слой поверх видео, в той же рамке, что и поверхность: положить рядом с ней. */
     fun addTo(parent: ViewGroup) {
+        (view.parent as? ViewGroup)?.removeView(view)
         parent.addView(view, FrameLayout.LayoutParams(MATCH, MATCH, Gravity.CENTER))
     }
 

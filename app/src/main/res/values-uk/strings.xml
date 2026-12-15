@@ -59,6 +59,17 @@
     <string name="player_auto_skip_intro">⏩ Пропуск заставки через %1$d · ОК — дивитися</string>
     <string name="player_auto_skip_credits">⏭ Наступна серія через %1$d · ОК — дивитися титри</string>
     <string name="player_seek_step">%1$d сек</string>
+    <string name="player_extra_options">Додаткові параметри</string>
+    <string name="player_extra_options_desc">Додаткові налаштування вбудованого плеєра</string>
+    <string name="player_show_chapters">Показувати розділи</string>
+    <string name="player_show_chapters_desc">Маркери на шкалі перемотування, назва поточного розділу та список розділів</string>
+    <string name="player_texture_view">Виведення через TextureView</string>
+    <string name="player_texture_view_desc">Виводити відео через текстуру замість SurfaceView. Може допомогти з особливостями масштабування та композиції на окремих пристроях</string>
+    <string name="player_ok_pause">Пауза з першого ОК</string>
+    <string name="player_ok_pause_desc">Коли панель прихована, ОК перемикає відтворення. Коли відкритий елемент керування або меню, ОК активує його</string>
+    <string name="player_chapters">Розділи</string>
+    <string name="player_chapter_title">Розділ: %1$s</string>
+    <string name="player_chapter_number">Розділ %1$d</string>
     <string name="player_settings">Налаштування</string>
     <string name="player_auto_skip">Автопропуск заставки і титрів</string>
     <string name="player_auto_skip_desc">Через 5 секунд пропускає вступ і вмикає наступну серію</string>
@@ -68,11 +79,13 @@
     <string name="player_off">Вимк</string>
     <string name="player_buffer_mb">%1$d МБ</string>
     <string name="player_hud_buffer">Буфер</string>
+    <string name="player_hud_chapter">Розділ</string>
     <string name="player_hud_left">До кінця</string>
     <string name="player_hud_ends">Кінець о</string>
     <string name="player_hud_speed">Швидкість</string>
     <string name="player_hud_peers">Піри</string>
     <string name="player_hud_seeds">Сіди</string>
+    <string name="player_hud_resolution">Роздільність</string>
     <string name="player_unit_sec">%1$d сек</string>
     <string name="player_unit_min">%1$d хв</string>
     <string name="player_unit_hour">%1$d год</string>
@@ -276,4 +289,10 @@
     <string name="player_report_sent">Звіт надіслано — дякуємо</string>
     <string name="player_report_sent_no_audio">Звіт надіслано. Спробуйте Налаштування → Декодер звуку → FFmpeg</string>
     <string name="player_report_queued">Немає зв\'язку з сервером — звіт піде пізніше</string>
+    <string name="player_auto_texture_view">Автовибір SurfaceView / TextureView</string>
+    <string name="player_auto_texture_view_desc">Визначати максимальну роздільну здатність телевізора. Для відео з роздільною здатністю телевізора та вище (включно з кіноформатами) використовувати SurfaceView, для нижчої — TextureView. Під час зміни виводу плеєр перезапускається з того самого місця.</string>
+    <!-- Seasonal themes toggle in the Lampa appearance panel. -->
+    <string name="seasonal_themes_title">Сезонні теми</string>
+    <string name="seasonal_themes_description">Прикраси та добірки до Гелловіну, зими й Нового року автоматично вмикаються у відповідні дати.</string>
+    <string name="seasonal_themes_enable">Увімкнути сезонні теми</string>
 </resources>

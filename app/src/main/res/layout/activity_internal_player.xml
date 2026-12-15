@@ -15,11 +15,22 @@
     <!-- use_controller is off: the panel below is our own, so D-pad focus order can be
          controlled exactly (buttons -> seek bar -> hidden). -->
     <androidx.media3.ui.PlayerView
-        android:id="@+id/playerView"
+        android:id="@+id/playerViewSurface"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:focusable="false"
         app:resize_mode="fill"
+        app:surface_type="surface_view"
+        app:use_controller="false" />
+
+    <androidx.media3.ui.PlayerView
+        android:id="@+id/playerViewTexture"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:focusable="false"
+        android:visibility="gone"
+        app:resize_mode="fill"
+        app:surface_type="texture_view"
         app:use_controller="false" />
 
     <!-- «Онлайн субтитры»: реплики кладёт InternalPlayerActivity (showOnlineText) по позиции
@@ -112,6 +123,51 @@
             tools:ignore="HardcodedText"
             tools:text="TORRSERVER 1.2 GB  |  СКОРОСТЬ 24.6 Mb/s  |  ПИРЫ 12 / 48  |  СИДЫ 7"
             tools:visibility="visible" />
+
+        <!-- Под статистикой раздачи, тем же набором пар: расширение файла и размер кадра.
+             Плашка SDR/HDR — сразу за текстом, не у названия. -->
+        <LinearLayout
+            android:id="@+id/playerVideoInfoRow"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:visibility="gone"
+            tools:visibility="visible">
+
+            <TextView
+                android:id="@+id/playerVideoInfo"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:fontFeatureSettings="tnum"
+                android:maxLines="1"
+                android:shadowColor="#B3000000"
+                android:shadowDy="1"
+                android:shadowRadius="6"
+                android:textColor="@android:color/white"
+                android:textSize="@dimen/hud_stats_text"
+                tools:ignore="HardcodedText"
+                tools:text="РАЗРЕШЕНИЕ 1920x1080" />
+
+            <TextView
+                android:id="@+id/playerHdrBadge"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="8dp"
+                android:background="@drawable/player_hdr_badge_bg"
+                android:paddingStart="7dp"
+                android:paddingTop="3dp"
+                android:paddingEnd="7dp"
+                android:paddingBottom="3dp"
+                android:text="@string/player_hud_hdr"
+                android:textColor="#FFFFD27A"
+                android:textSize="11sp"
+                android:textStyle="bold"
+                android:visibility="gone"
+                tools:visibility="visible" />
+        </LinearLayout>
     </LinearLayout>
 
     <!-- Часы в правом углу шапки. Объявлены после неё, чтобы затемнение шапки не ложилось
@@ -146,6 +202,25 @@
         android:paddingTop="48dp"
         android:paddingEnd="@dimen/hud_side_pad"
         android:paddingBottom="@dimen/hud_bottom_pad">
+
+        <!-- «ГЛАВА Название» — та же вёрстка, что у строки буфера под ней:
+             мелкая серая подпись и белое значение (см. hudLine). -->
+        <TextView
+            android:id="@+id/chapterTitle"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="@dimen/hud_focus_ring"
+            android:layout_marginBottom="4dp"
+            android:ellipsize="end"
+            android:fontFeatureSettings="tnum"
+            android:maxLines="1"
+            android:shadowColor="#B3000000"
+            android:shadowDy="1"
+            android:shadowRadius="6"
+            android:textColor="@android:color/white"
+            android:textSize="@dimen/hud_buffer_text"
+            android:visibility="gone"
+            tools:text="ГЛАВА  Название" />
 
         <!-- Строка буфера, как в веб-плеере: «БУФЕР 25 сек | ДО КОНЦА 46 мин | КОНЕЦ В 14:04»,
              у левого края над временем. Запас буфера окрашен по уровню (см. updateStatusLine). -->
@@ -185,7 +260,7 @@
                 android:textColor="@android:color/white"
                 android:textSize="@dimen/hud_time_text" />
 
-            <SeekBar
+            <my.torrstream.app.player.ChapterSeekBar
                 android:id="@+id/seekBar"
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
@@ -287,6 +362,13 @@
                     style="@style/PlayerControlButton"
                     android:contentDescription="@string/player_episodes"
                     android:src="@drawable/ic_hud_episodes" />
+
+                <ImageButton
+                    android:id="@+id/btnChapters"
+                    style="@style/PlayerControlButton"
+                    android:contentDescription="@string/player_chapters"
+                    android:src="@drawable/ic_hud_chapters"
+                    android:visibility="gone" />
 
                 <ImageButton
                     android:id="@+id/btnTracks"

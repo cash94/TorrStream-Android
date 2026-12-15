@@ -22,6 +22,7 @@ import android.webkit.WebView.setWebContentsDebuggingEnabled
 import androidx.annotation.RequiresApi
 import androidx.webkit.WebResourceErrorCompat
 import androidx.webkit.WebViewClientCompat
+import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import my.torrstream.app.App
 import my.torrstream.app.BuildConfig
@@ -29,6 +30,8 @@ import my.torrstream.app.MainActivity
 import my.torrstream.app.R
 import my.torrstream.app.helpers.Helpers.isTelegramInstalled
 import my.torrstream.app.helpers.Helpers.debugLog
+import org.json.JSONObject
+import java.util.Locale
 import my.torrstream.app.helpers.getNetworkErrorString
 import my.torrstream.app.helpers.isAttachedToWindowCompat
 
@@ -86,6 +89,10 @@ class SysView(override val mainActivity: MainActivity, override val viewResId: I
 
             override fun onPageFinished(view: WebView, url: String) {
                 super.onPageFinished(view, url)
+                // Запасной путь только для самого Lampa, если document-start недоступен.
+                if (isLampaOrigin(url)) {
+                    seasonalThemesScript()?.let { view.evaluateJavascript(it, null) }
+                }
                 mainActivity.onBrowserPageFinished(view, url)
             }
 
@@ -267,7 +274,71 @@ class SysView(override val mainActivity: MainActivity, override val viewResId: I
             }
         
 
+        browser?.let { installSeasonalThemes(it) }
         mainActivity.onBrowserInitCompleted()
+    }
+
+    /** До скриптов Lampa: иначе season-* успевает встать на первый кадр. */
+    private fun installSeasonalThemes(webView: WebView) {
+        val origin = seasonalOriginRule() ?: return
+        val script = seasonalThemesScript() ?: return
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+            WebViewCompat.addDocumentStartJavaScript(webView, script, setOf(origin))
+        }
+    }
+
+    /** Не внедряем UI-хуки в посторонние сайты, открытые внутри WebView. */
+    private fun isLampaOrigin(url: String): Boolean {
+        val page = runCatching { Uri.parse(url) }.getOrNull() ?: return false
+        val configured = runCatching { Uri.parse(MainActivity.LAMPA_URL) }.getOrNull() ?: return false
+        val pageScheme = page.scheme?.lowercase(Locale.ROOT) ?: return false
+        val configuredScheme = configured.scheme?.lowercase(Locale.ROOT) ?: return false
+        val pageHost = page.host?.lowercase(Locale.ROOT) ?: return false
+        val configuredHost = configured.host?.lowercase(Locale.ROOT) ?: return false
+        return pageScheme == configuredScheme &&
+            pageHost == configuredHost &&
+            effectivePort(page) == effectivePort(configured)
+    }
+
+    private fun seasonalOriginRule(): String? {
+        val uri = runCatching { Uri.parse(MainActivity.LAMPA_URL) }.getOrNull() ?: return null
+        val scheme = uri.scheme?.lowercase(Locale.ROOT) ?: return null
+        val host = uri.host?.lowercase(Locale.ROOT) ?: return null
+        if (scheme != "http" && scheme != "https") return null
+        val port = effectivePort(uri)
+        val defaultPort = if (scheme == "https") 443 else 80
+        return "$scheme://$host" + if (port == defaultPort) "" else ":$port"
+    }
+
+    private fun effectivePort(uri: Uri): Int {
+        if (uri.port != -1) return uri.port
+        return when (uri.scheme?.lowercase(Locale.ROOT)) {
+            "http" -> 80
+            "https" -> 443
+            else -> -1
+        }
+    }
+
+    private var seasonalScriptSource: String? = null
+
+    private fun seasonalThemesScript(): String? {
+        return try {
+            val source = seasonalScriptSource
+                ?: mainActivity.assets.open("seasonal-themes.js").bufferedReader().use { it.readText() }
+                    .also { seasonalScriptSource = it }
+            val labels = JSONObject()
+                .put("title", mainActivity.getString(R.string.seasonal_themes_title))
+                .put("description", mainActivity.getString(R.string.seasonal_themes_description))
+                .put("enable", mainActivity.getString(R.string.seasonal_themes_enable))
+            buildString {
+                append("window.__torrstreamSeasonalThemeStrings = $labels;")
+                append('\n')
+                append(source)
+            }
+        } catch (e: Exception) {
+            Log.e(LOG_TAG, "seasonal-themes.js", e)
+            null
+        }
     }
 
     override fun setUserAgentString(ua: String?) {

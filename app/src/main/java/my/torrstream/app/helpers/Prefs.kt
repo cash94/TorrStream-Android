@@ -34,6 +34,12 @@ object Prefs {
     private const val PLAYER_AUDIO_DECODER_KEY = "player_audio_decoder"
     private const val PLAYER_NIGHT_MODE_KEY = "player_night_mode"
     private const val PLAYER_SUBTITLE_SIZE_KEY = "player_subtitle_size"
+    private const val PLAYER_CHAPTERS_KEY = "player_chapters_enabled"
+    private const val PLAYER_TEXTURE_VIEW_KEY = "player_texture_view"
+    private const val PLAYER_OK_PAUSES_KEY = "player_ok_pauses"
+    private const val PLAYER_AUTO_TEXTURE_KEY = "player_auto_texture_view"
+    private const val PLAYER_DISPLAY_WIDTH_KEY = "player_display_width"
+    private const val PLAYER_DISPLAY_HEIGHT_KEY = "player_display_height"
     private const val BACK_HOLD_EXIT_KEY = "back_hold_exit"
     private const val BACK_DOUBLE_EXIT_KEY = "back_double_exit"
 
@@ -159,6 +165,35 @@ object Prefs {
     var Context.playerShowClock: Boolean
         get() = appPrefs.getBoolean(PLAYER_CLOCK_KEY, true)
         set(value) = appPrefs.edit { putBoolean(PLAYER_CLOCK_KEY, value) }
+
+    /** Built-in player: show embedded chapters on the timeline and in the chapter list. */
+    var Context.playerChaptersEnabled: Boolean
+        get() = appPrefs.getBoolean(PLAYER_CHAPTERS_KEY, true)
+        set(value) = appPrefs.edit { putBoolean(PLAYER_CHAPTERS_KEY, value) }
+
+    /** Built-in player: render through TextureView instead of SurfaceView. */
+    var Context.playerTextureView: Boolean
+        get() = appPrefs.getBoolean(PLAYER_TEXTURE_VIEW_KEY, false)
+        set(value) = appPrefs.edit { putBoolean(PLAYER_TEXTURE_VIEW_KEY, value) }
+
+    /** Built-in player: automatically choose SurfaceView/TextureView from the display resolution. */
+    var Context.playerAutoTextureView: Boolean
+        get() = appPrefs.getBoolean(PLAYER_AUTO_TEXTURE_KEY, false)
+        set(value) = appPrefs.edit { putBoolean(PLAYER_AUTO_TEXTURE_KEY, value) }
+
+    /** Last detected maximum physical display mode, stored so the player can reuse it. */
+    var Context.playerDisplayWidth: Int
+        get() = appPrefs.getInt(PLAYER_DISPLAY_WIDTH_KEY, 0)
+        set(value) = appPrefs.edit { putInt(PLAYER_DISPLAY_WIDTH_KEY, value) }
+
+    var Context.playerDisplayHeight: Int
+        get() = appPrefs.getInt(PLAYER_DISPLAY_HEIGHT_KEY, 0)
+        set(value) = appPrefs.edit { putInt(PLAYER_DISPLAY_HEIGHT_KEY, value) }
+
+    /** Built-in player: use OK as play/pause while the HUD is hidden. */
+    var Context.playerOkPauses: Boolean
+        get() = appPrefs.getBoolean(PLAYER_OK_PAUSES_KEY, false)
+        set(value) = appPrefs.edit { putBoolean(PLAYER_OK_PAUSES_KEY, value) }
 
     /** Built-in player: which decoders to use — one of the DECODER_* constants. */
     var Context.playerDecoderMode: Int

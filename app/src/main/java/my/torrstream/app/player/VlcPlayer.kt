@@ -11,6 +11,9 @@ import android.view.View
 import androidx.annotation.OptIn
 import androidx.media3.common.C
 import androidx.media3.common.Format
+import androidx.media3.common.Label
+import androidx.media3.common.Metadata
+import androidx.media3.extractor.metadata.Chapter
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
@@ -380,7 +383,10 @@ class VlcPlayer(
                     playbackState = Player.STATE_READY
                 }
             }
-            MediaPlayer.Event.LengthChanged -> durationMs = event.lengthChanged.takeIf { it > 0 } ?: C.TIME_UNSET
+            MediaPlayer.Event.LengthChanged -> {
+                durationMs = event.lengthChanged.takeIf { it > 0 } ?: C.TIME_UNSET
+                refreshTracks()
+            }
             MediaPlayer.Event.SeekableChanged -> seekable = event.seekable
             MediaPlayer.Event.ESAdded, MediaPlayer.Event.ESDeleted, MediaPlayer.Event.ESSelected -> refreshTracks()
             MediaPlayer.Event.Vout -> if (event.voutCount > 0) newFirstFrame = true
@@ -423,12 +429,20 @@ class VlcPlayer(
         audioGroups.clear()
         textGroups.clear()
 
-        mediaPlayer.videoTracks?.filter { it.id >= 0 }?.forEach { t ->
-            groups += group("v${t.id}", t.name, MimeTypes.VIDEO_UNKNOWN, t.id == mediaPlayer.videoTrack)
+        val chapterMetadata = readChapterMetadata()
+        val videoTracks = mediaPlayer.videoTracks?.filter { it.id >= 0 }.orEmpty()
+        videoTracks.forEachIndexed { index, t ->
+            groups += group(
+                "v${t.id}", t.name, MimeTypes.VIDEO_UNKNOWN, t.id == mediaPlayer.videoTrack,
+                metadata = if (index == 0) chapterMetadata else null,
+            )
         }
         val currentAudio = mediaPlayer.audioTrack
-        mediaPlayer.audioTracks?.filter { it.id >= 0 }?.forEach { t ->
-            val g = group("a${t.id}", t.name, MimeTypes.AUDIO_UNKNOWN, t.id == currentAudio)
+        mediaPlayer.audioTracks?.filter { it.id >= 0 }?.forEachIndexed { index, t ->
+            val g = group(
+                "a${t.id}", t.name, MimeTypes.AUDIO_UNKNOWN, t.id == currentAudio,
+                metadata = if (videoTracks.isEmpty() && index == 0) chapterMetadata else null,
+            )
             audioGroups[g.mediaTrackGroup] = t.id
             groups += g
         }
@@ -441,11 +455,32 @@ class VlcPlayer(
         tracks = Tracks(groups)
     }
 
-    private fun group(id: String, name: String?, mime: String, selected: Boolean): Tracks.Group {
+    private fun readChapterMetadata(): Metadata? {
+        val vlcChapters = runCatching { mediaPlayer.getChapters(-1) }.getOrNull().orEmpty()
+        val chapters = vlcChapters.mapNotNull { chapter ->
+            if (chapter.timeOffset < 0L) return@mapNotNull null
+            val builder = Chapter.Builder().setStartTimeMs(chapter.timeOffset)
+            if (chapter.duration > 0L) {
+                builder.setEndTimeMs(chapter.timeOffset + chapter.duration)
+            }
+            chapter.name?.takeIf { it.isNotBlank() }?.let { builder.setTitle(Label(null, it)) }
+            builder.build()
+        }
+        return chapters.takeIf { it.isNotEmpty() }?.let { Metadata(it) }
+    }
+
+    private fun group(
+        id: String,
+        name: String?,
+        mime: String,
+        selected: Boolean,
+        metadata: Metadata? = null,
+    ): Tracks.Group {
         val format = Format.Builder()
             .setId(id)
             .setLabel(name?.takeIf { it.isNotBlank() })
             .setSampleMimeType(mime)
+            .setMetadata(metadata)
             .build()
         return Tracks.Group(
             TrackGroup(id, format),
