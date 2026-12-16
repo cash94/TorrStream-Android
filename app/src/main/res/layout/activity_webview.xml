@@ -36,7 +36,7 @@
          того, как WebView нарисовал кадр (MainActivity.dismissLoader). Раньше WebView лежал
          сверху и показывался одновременно с уходом загрузчика — первый кадр ещё ни разу
          не рисовавшегося WebView выходил чёрным. -->
-    <WebView
+    <my.torrstream.app.browser.TvWebView
         android:id="@+id/webView"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
