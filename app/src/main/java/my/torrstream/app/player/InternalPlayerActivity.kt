@@ -237,6 +237,11 @@ class InternalPlayerActivity : AppCompatActivity() {
         private const val HUD_MID_COLOR = 0xFFFFD166.toInt()
         private const val HUD_OK_COLOR = 0xFF7EE2A8.toInt()
         private const val BUFFER_LOW_SEC = 10L
+        private const val RING_RATE_WINDOW_MS = 30_000L
+        private const val RING_RATE_MIN_SPAN_MS = 5_000L
+        private const val RING_RATE_STEP_MS = 1_000L
+        /** Позиция прыгнула вперёд больше этого между отсчётами — перемотка. */
+        private const val RING_RATE_JUMP_MS = 5_000L
         private const val BUFFER_MID_SEC = 20L
         /** Появление и угасание ХУДа — как opacity 0.3s у веб-плеера. */
         private const val HUD_FADE_MS = 250L
@@ -516,6 +521,7 @@ class InternalPlayerActivity : AppCompatActivity() {
 
     /** Картинка встала, а звук идёт — сбросить рендерер. */
     private var freezeWatchdog: VideoFreezeWatchdog? = null
+    private var stallWatchdog: BufferStallWatchdog? = null
 
     // «Онлайн субтитры» (OnlineSubtitles): реплики рисует свой SubtitleView поверх кадра по
     // позиции плеера — одинаково для ExoPlayer и libVLC, и встроенные дорожки ему не мешают
@@ -1529,7 +1535,7 @@ class InternalPlayerActivity : AppCompatActivity() {
     private fun updateStatusLine(positionMs: Long, durationMs: Long) {
         val p = player ?: return
         // Впереди: что уже у ExoPlayer плюс что скачано в кольцо сверх того (по среднему битрейту)
-        val ring = readAheadFor(p, durationMs)
+        val ring = readAheadFor(p, positionMs, durationMs)
         val aheadSec = ((p.bufferedPosition - positionMs).coerceAtLeast(0L) + (ring?.first ?: 0L)) / 1000L
         val bufferText = formatBufferAhead(aheadSec) + (ring?.let { " · ${it.second}%" } ?: "")
         val stats = mutableListOf(
@@ -1584,13 +1590,63 @@ class InternalPlayerActivity : AppCompatActivity() {
     private fun ringBudgetBytes(): Long = playerBufferMb.toLong() * MB_BYTES
 
     /** Кольцо упреждающего буфера у этого файла: сколько мс показа в нём впереди и насколько оно полно. */
-    private fun readAheadFor(p: Player, durationMs: Long): Pair<Long, Int>? {
+    private fun readAheadFor(p: Player, positionMs: Long, durationMs: Long): Pair<Long, Int>? {
         if (usingVlc || durationMs <= 0) return null
         val stats = readAhead.stats() ?: return null
         if (stats.total <= 0 || stats.key != p.currentMediaItem?.localConfiguration?.uri?.toString()) return null
-        val ms = stats.aheadBytes * durationMs / stats.total
+        val ms = (stats.aheadBytes / ringBytesPerMs(stats, positionMs, durationMs)).toLong()
         val percent = (stats.aheadBytes * 100 / stats.aheadLimit).coerceIn(0, 100).toInt()
         return ms to percent
+    }
+
+    /** Отсчёты {позиция показа, позиция чтения кольца} последних [RING_RATE_WINDOW_MS] показа. */
+    private val ringRateSamples = ArrayDeque<LongArray>()
+    private var ringRateKey: String? = null
+
+    /**
+     * Байт на мс показа — чтобы перевести кольцо в секунды. По среднему битрейту файла тяжёлая
+     * сцена выходила в ХУДе «10 сек», когда на деле там было вдвое меньше. Берём больший из
+     * среднего и того, что показ съел за последние полминуты (позиция чтения кольца против
+     * позиции показа); перемотка или другой файл — отсчёты заново.
+     */
+    private fun ringBytesPerMs(stats: ReadAheadStats, positionMs: Long, durationMs: Long): Double {
+        val average = stats.total.toDouble() / durationMs
+        val last = ringRateSamples.lastOrNull()
+        if (stats.key != ringRateKey || (last != null &&
+                    (positionMs < last[0] || stats.floor < last[1] || positionMs - last[0] > RING_RATE_JUMP_MS))
+        ) {
+            ringRateSamples.clear()
+            ringRateKey = stats.key
+        }
+        val newest = ringRateSamples.lastOrNull()
+        if (newest == null || positionMs - newest[0] >= RING_RATE_STEP_MS) ringRateSamples.addLast(longArrayOf(positionMs, stats.floor))
+        while (ringRateSamples.size > 2 && positionMs - ringRateSamples.first()[0] > RING_RATE_WINDOW_MS) ringRateSamples.removeFirst()
+        val first = ringRateSamples.firstOrNull() ?: return average
+        val span = positionMs - first[0]
+        if (span < RING_RATE_MIN_SPAN_MS) return average
+        return maxOf(average, (stats.floor - first[1]).toDouble() / span)
+    }
+
+    /** Для [BufferStallWatchdog]: кольцо этого файла — (байт впереди, конец скачанного). */
+    private fun ringOf(p: Player): Pair<Long, Long>? {
+        if (usingVlc) return null
+        val stats = readAhead.stats() ?: return null
+        if (stats.key != p.currentMediaItem?.localConfiguration?.uri?.toString()) return null
+        return stats.aheadBytes to stats.end
+    }
+
+    /**
+     * Загрузка встала с данными впереди. Первый раз на серии — отчёт: причина ещё не найдена, в
+     * отчёте видно, грузил ли ExoPlayer (isLoading) и что было в кольце. Повтор на том же месте —
+     * кольцо в сторону, перечитать с сервера.
+     */
+    private fun onBufferStall(stall: BufferStallWatchdog.Stall) {
+        val what = "buffering stalled at ${stall.positionMs / 1000}s: exo ahead ${stall.exoAheadMs} ms, " +
+                "ring ahead ${stall.ringAheadBytes / MB_BYTES} MB, loading ${stall.isLoading}, " +
+                "attempt ${stall.attempt}${if (stall.deep) ", ring reset" else ""}"
+        playbackInfo.event(what)
+        if (stall.attempt == 1) reportDiagnostics(PlaybackDiagnostics.KIND_BUFFER_STALL, what, null)
+        if (stall.deep) readAhead.invalidate()
     }
 
     private fun readAheadLine(): String? {
@@ -3606,6 +3662,9 @@ class InternalPlayerActivity : AppCompatActivity() {
                 freezeWatchdog = VideoFreezeWatchdog(exo, handler) { cure ->
                     playbackInfo.event("video frozen, audio on: $cure")
                 }.also { it.attach() }
+                stallWatchdog = BufferStallWatchdog(exo, handler, { ringOf(exo) }) { stall ->
+                    onBufferStall(stall)
+                }.also { it.attach() }
             }
     }
 
@@ -4282,6 +4341,8 @@ class InternalPlayerActivity : AppCompatActivity() {
         passthroughRestart = null
         freezeWatchdog?.release()
         freezeWatchdog = null
+        stallWatchdog?.release()
+        stallWatchdog = null
         player?.let {
             it.removeListener(playerListener)
             it.release()

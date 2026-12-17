@@ -85,6 +85,8 @@ object PlaybackDiagnostics {
     const val KIND_PLAYER_RESTART = "player_restart"
     /** Отчёт из «Диагностики» в настройках плеера: зритель сам описал проблему. */
     const val KIND_USER_REPORT = "user_report"
+    /** Плеер стоял в загрузке с данными впереди — BufferStallWatchdog перемотал на то же место. */
+    const val KIND_BUFFER_STALL = "buffer_stall"
 
     /** Чем кончилась отправка — для ответа зрителю на ручной отчёт. */
     enum class Result { SENT, QUEUED, SKIPPED }

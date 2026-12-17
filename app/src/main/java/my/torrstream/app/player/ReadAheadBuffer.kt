@@ -44,6 +44,9 @@ data class ReadAheadStats(
     val aheadBytes: Long,
     /** Сколько можно держать впереди (без запаса позади). */
     val aheadLimit: Long,
+    /** Позиция самого отстающего читателя и конец скачанного — байты файла. */
+    val floor: Long,
+    val end: Long,
     val bytesPerSecond: Long,
     val reconnects: Int,
     val state: String,
@@ -285,6 +288,8 @@ class ReadAheadSession internal constructor(
             // Дочитанное на паузе (KEEPALIVE) может чуть превысить предел — в ХУДе это 100 %
             aheadBytes = (end - floor).coerceIn(0, minOf(capacity - backKeep, total - floor).coerceAtLeast(1)),
             aheadLimit = minOf(capacity - backKeep, total - floor).coerceAtLeast(1),
+            floor = floor,
+            end = end,
             bytesPerSecond = rate(),
             reconnects = reconnects,
             state = state,
