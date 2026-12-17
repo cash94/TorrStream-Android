@@ -49,17 +49,27 @@ object OnlineSubtitles {
 
     data class Lang(val code: String, val os: String)
 
-    /** Порядок в списке — как в вебе: русские, украинские, английские. */
-    val LANGS = listOf(Lang("ru", "rus"), Lang("uk", "ukr"), Lang("en", "eng"))
+    /** Все языки, что умеем искать, — как ONLINE_SUBS_LANGS в вебе. */
+    val LANGS = listOf(Lang("ru", "rus"), Lang("uk", "ukr"), Lang("bg", "bul"), Lang("en", "eng"))
+
+    /** Веб не прислал выбор языка (до настройки «Язык онлайн-субтитров») — как раньше. */
+    private val DEFAULT_LANGS = listOf(LANGS[0], LANGS[1], LANGS[3])
 
     fun lang(code: String?): Lang? {
         val c = code?.lowercase() ?: return null
         return LANGS.firstOrNull { it.code == c || it.os == c }
     }
 
-    data class Target(val tmdbId: Int, val type: String, val season: Int?, val episode: Int?) {
+    data class Target(
+        val tmdbId: Int,
+        val type: String,
+        val season: Int?,
+        val episode: Int?,
+        /** Языки из настройки веба (online_subs.langs), по порядку списка. */
+        val langs: List<Lang> = DEFAULT_LANGS,
+    ) {
         companion object {
-            /** {tmdb_id, type, season, episode} из веба; null — веб не знает, что это за фильм. */
+            /** {tmdb_id, type, season, episode, langs} из веба; null — веб не знает, что это за фильм. */
             fun fromJson(json: String?): Target? {
                 if (json.isNullOrBlank()) return null
                 return try {
@@ -70,7 +80,10 @@ object OnlineSubtitles {
                     val season = if (o.isNull("season")) null else o.optInt("season")
                     val episode = if (o.isNull("episode")) null else o.optInt("episode")
                     if (type == "tv" && (season == null || episode == null || episode <= 0)) return null
-                    Target(id, type, season, episode)
+                    val langs = o.optJSONArray("langs")?.let { arr ->
+                        (0 until arr.length()).mapNotNull { lang(arr.optString(it)) }.distinct()
+                    }.orEmpty().ifEmpty { DEFAULT_LANGS }
+                    Target(id, type, season, episode, langs)
                 } catch (_: Exception) {
                     null
                 }
@@ -116,7 +129,7 @@ object OnlineSubtitles {
             tsdbPath = episodeImdb(info, t.season, t.episode)?.let { "${TSDB_API}by-imdb/$it" }
         } else tsdbPath = base
 
-        val own = LANGS.map { l ->
+        val own = t.langs.map { l ->
             if (tsdbPath == null) emptyList()
             else {
                 val data = fetchJson("$tsdbPath?lang=${l.code}&limit=$PER_LANG")
@@ -135,7 +148,7 @@ object OnlineSubtitles {
 
         val seen = HashSet<String>()
         val list = mutableListOf<Sub>()
-        LANGS.forEachIndexed { i, l ->
+        t.langs.forEachIndexed { i, l ->
             var count = 0
             for (s in own[i]) {
                 if (count >= PER_LANG) break
