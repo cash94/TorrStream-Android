@@ -107,6 +107,11 @@ object HudScale {
             it.px(m.vwF(1.2f))
             it.updateLayoutParams<ViewGroup.MarginLayoutParams> { topMargin = m.dp(6f * m.k) }
         }
+        root.findViewById<View>(R.id.playerVideoInfoRow)?.updateLayoutParams<ViewGroup.MarginLayoutParams> {
+            topMargin = m.dp(4f * m.k)
+        }
+        root.findViewById<TextView>(R.id.playerVideoInfo)?.px(m.vwF(1.2f))
+        root.findViewById<TextView>(R.id.playerHdrBadge)?.px(m.vwF(1.1f))
         root.findViewById<TextView>(R.id.playerClock)?.let {
             it.px(m.vwF(1.9f))
             it.updateLayoutParams<ViewGroup.MarginLayoutParams> {

@@ -59,6 +59,17 @@
     <string name="player_auto_skip_intro">⏩ %1$d 秒后跳过片头 · 按 OK 观看</string>
     <string name="player_auto_skip_credits">⏭ %1$d 秒后播放下一集 · 按 OK 观看片尾</string>
     <string name="player_seek_step">%1$d 秒</string>
+    <string name="player_extra_options">播放器附加选项</string>
+    <string name="player_extra_options_desc">内置播放器的附加设置</string>
+    <string name="player_show_chapters">显示章节</string>
+    <string name="player_show_chapters_desc">在进度条上显示章节标记、当前章节标题和章节列表</string>
+    <string name="player_texture_view">TextureView 输出</string>
+    <string name="player_texture_view_desc">通过 TextureView 纹理输出视频，而不是 SurfaceView。可能有助于解决某些设备特有的视频缩放或合成问题</string>
+    <string name="player_ok_pause">按一次 OK 立即暂停</string>
+    <string name="player_ok_pause_desc">控制面板隐藏时，OK 切换播放状态；控制项或菜单显示时，OK 激活当前焦点项</string>
+    <string name="player_chapters">章节</string>
+    <string name="player_chapter_title">章节：%1$s</string>
+    <string name="player_chapter_number">章节 %1$d</string>
     <string name="player_settings">设置</string>
     <string name="player_auto_skip">自动跳过片头和片尾</string>
     <string name="player_auto_skip_desc">倒计时 5 秒后跳过片头并播放下一集</string>
@@ -68,11 +79,13 @@
     <string name="player_off">关</string>
     <string name="player_buffer_mb">%1$d MB</string>
     <string name="player_hud_buffer">缓冲</string>
+    <string name="player_hud_chapter">章节</string>
     <string name="player_hud_left">剩余</string>
     <string name="player_hud_ends">结束于</string>
     <string name="player_hud_speed">速度</string>
     <string name="player_hud_peers">节点</string>
     <string name="player_hud_seeds">做种</string>
+    <string name="player_hud_resolution">分辨率</string>
     <string name="player_unit_sec">%1$d 秒</string>
     <string name="player_unit_min">%1$d 分</string>
     <string name="player_unit_hour">%1$d 小时</string>
@@ -273,4 +286,6 @@
     <string name="player_report_sent">报告已发送 — 谢谢</string>
     <string name="player_report_sent_no_audio">报告已发送。请尝试 设置 → 音频解码器 → FFmpeg</string>
     <string name="player_report_queued">无法连接服务器 — 报告稍后发送</string>
+    <string name="player_auto_texture_view">自动选择 TextureView</string>
+    <string name="player_auto_texture_view_desc">检测电视的最高分辨率。视频达到电视分辨率或更高时（包括宽银幕比例）使用 SurfaceView，较低分辨率使用 TextureView。切换输出时会从当前位置重启播放器。</string>
 </resources>
