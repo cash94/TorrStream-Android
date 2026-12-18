@@ -226,6 +226,41 @@ class AndroidJS(private val mainActivity: MainActivity, private val browser: Bro
     @JavascriptInterface
     fun trailerDirect(): Boolean = true
 
+    // Трейлер баннера главной — плеером под WebView (browser/HeroTrailer.kt). Координаты окна
+    // кадра — в CSS-пикселях страницы, vw — её ширина (window.innerWidth). События идут в
+    // window.onAndroidHeroTrailer(id, name, data): ready, playing, size, ended, error
+    @JavascriptInterface
+    fun heroTrailerStart(id: Int, url: String, loop: Boolean, x: Double, y: Double, w: Double, h: Double, vw: Double): Boolean {
+        val t = mainActivity.heroTrailer() ?: return false
+        t.start(id, url, loop, x, y, w, h, vw)
+        return true
+    }
+
+    @JavascriptInterface
+    fun heroTrailerRect(id: Int, x: Double, y: Double, w: Double, h: Double, vw: Double) {
+        mainActivity.heroTrailer()?.rect(id, x, y, w, h, vw)
+    }
+
+    @JavascriptInterface
+    fun heroTrailerPause(id: Int) {
+        mainActivity.heroTrailer()?.pause(id)
+    }
+
+    @JavascriptInterface
+    fun heroTrailerPlay(id: Int) {
+        mainActivity.heroTrailer()?.play(id)
+    }
+
+    @JavascriptInterface
+    fun heroTrailerVolume(id: Int, volume: Double) {
+        mainActivity.heroTrailer()?.volume(id, volume)
+    }
+
+    @JavascriptInterface
+    fun heroTrailerStop(id: Int) {
+        mainActivity.heroTrailer()?.stop(id)
+    }
+
     // Картинки TMDB качает только ImageCache, один раз: фоновый поток страницы
     // (poster-prefetch.js) помечает свои запросы «ts_pf», и WebView их не качает
     // (browser/ImageCache.kt)

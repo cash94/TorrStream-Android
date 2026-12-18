@@ -75,6 +75,7 @@ import org.json.JSONObject
 import org.json.JSONTokener
 import my.torrstream.app.browser.Browser
 import my.torrstream.app.browser.ImageCache
+import my.torrstream.app.browser.HeroTrailer
 import my.torrstream.app.browser.SysView
 import my.torrstream.app.browser.WebDataMigration
 import my.torrstream.app.browser.WebViewEngine
@@ -135,6 +136,16 @@ class MainActivity : BaseActivity(),
     // Local properties
     private var browser: Browser? = null
     private var browserInitComplete = false
+
+    /** Трейлер баннера главной под WebView (browser/HeroTrailer.kt); создаётся по первому запросу страницы. */
+    private var heroTrailerInstance: HeroTrailer? = null
+
+    @Synchronized
+    fun heroTrailer(): HeroTrailer? {
+        heroTrailerInstance?.let { return it }
+        val view = browser?.getView() ?: return null
+        return HeroTrailer(this, view).also { heroTrailerInstance = it }
+    }
 
     /**
      * Смена движка WebView: источник, чьи данные (localStorage, IndexedDB) сейчас загружаются
@@ -342,12 +353,14 @@ class MainActivity : BaseActivity(),
         logDebug("onResume() browserInitComplete $browserInitComplete")
         if (browserInitComplete)
             browser?.resumeTimers()
+        heroTrailerInstance?.onHostResume()
         logDebug("onResume() isSafeForUse ${browser.isSafeForUse()}")
     }
 
     override fun onPause() {
         // Свернули посреди диктовки — микрофон отпускаем, строка получит, что успели
         if (isVoiceSearchListening()) stopVoiceSearch(retry = false)
+        heroTrailerInstance?.onHostPause()
         if (browserInitComplete) {
             if (engineImportOrigin == null && WebViewEngine.switchPending(this)) {
                 // Движок сменится при следующем запуске («Позже» в диалоге) — выгружаем
@@ -364,6 +377,7 @@ class MainActivity : BaseActivity(),
     }
 
     override fun onDestroy() {
+        heroTrailerInstance?.destroy()
         if (browserInitComplete) {
             browser?.apply {
                 // Destroy only if not already destroyed
