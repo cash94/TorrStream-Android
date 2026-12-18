@@ -72,7 +72,8 @@ object Channels {
     private const val PREF_SERVER = "server"
     /** Вид карточек: сменился (широкие кадры Google TV) — каналы пересобираются сразу, не через 3 ч. */
     private const val PREF_LAYOUT = "layout"
-    private const val LAYOUT = 2
+    /** 3 — карточки записаны в порядке ряда (syncPrograms): старые каналы пересобираются сразу. */
+    private const val LAYOUT = 3
     private const val PREF_DISABLED = "disabled"
     private const val PREF_GTV_KEYS = "gtv_keys"
     private const val PREF_TS_CLIENT_ID = "ts_client_id"
@@ -507,11 +508,19 @@ object Channels {
     /**
      * Сверяет карточки канала с новым списком по internalProviderId: совпавшие обновляет,
      * новые добавляет, лишние удаляет. Полная пересборка заставила бы лаунчер мигать рядом.
+     *
+     * Порядок. Вес (COLUMN_WEIGHT) лаунчер учитывать не обязан, и многие его не смотрят —
+     * ставят карточки в порядке записи в TvProvider (по _ID). Новые карточки дописываются
+     * в конец, поэтому оставить на месте можно только начало ряда, где порядок записей
+     * уже совпадает со списком. С первой карточки не на своём месте (новая раздача,
+     * подборка пересортировалась) хвост ряда переписывается заново, в порядке списка:
+     * иначе свежие карточки уходили в конец ряда, за старые.
      */
     @SuppressLint("RestrictedApi")
     private fun syncPrograms(channelId: Long, def: Def, cards: List<Card>, wide: Boolean = false) {
         val resolver = App.context.contentResolver
         val existing = mutableMapOf<String, Long>()
+        val duplicates = mutableListOf<Long>()
         resolver.query(
             TvContractCompat.buildPreviewProgramsUriForChannel(channelId),
             arrayOf(
@@ -520,14 +529,49 @@ object Channels {
             ), null, null, null
         )?.use { cursor ->
             while (cursor.moveToNext()) {
-                cursor.getString(1)?.let { existing[it] = cursor.getLong(0) }
+                val id = cursor.getLong(0)
+                val pid = cursor.getString(1)
+                if (pid == null) continue
+                // Одна карточка записана дважды (сбой посреди прошлой сверки) — лишнюю удаляем
+                val prev = existing.put(pid, id)
+                if (prev != null) {
+                    duplicates += maxOf(prev, id)
+                    existing[pid] = minOf(prev, id)
+                }
             }
         }
 
-        val seen = mutableSetOf<String>()
-        cards.forEachIndexed { index, card ->
-            val pid = "${def.key}:${card.mediaType}:${card.id}"
-            if (!seen.add(pid)) return@forEachIndexed
+        val ordered = cards.distinctBy { "${it.mediaType}:${it.id}" }
+        val pids = ordered.map { "${def.key}:${it.mediaType}:${it.id}" }
+
+        // Сколько карточек с начала уже стоят по порядку: записаны и _ID растут
+        var keep = 0
+        var lastId = Long.MIN_VALUE
+        while (keep < pids.size) {
+            val id = existing[pids[keep]] ?: break
+            if (id <= lastId) break
+            lastId = id
+            keep++
+        }
+        val kept = pids.subList(0, keep).toSet()
+        val wanted = pids.toSet()
+
+        // Сначала удаляем: лишние, повторы и записи хвоста, которые перепишутся в конец
+        val remove = duplicates + existing.filterKeys { it !in kept }.values
+        remove.forEach { programId ->
+            try {
+                resolver.delete(TvContractCompat.buildPreviewProgramUri(programId), null, null)
+            } catch (e: Exception) {
+                Log.e(TAG, "Карточка $programId не удалена", e)
+            }
+        }
+        if (BuildConfig.DEBUG && keep < pids.size) {
+            Log.d(TAG, "${def.key}: на месте $keep из ${pids.size}, " +
+                    "переписано ${pids.size - keep}, убрано ${existing.keys.count { it !in wanted }}")
+        }
+
+        ordered.forEachIndexed { index, card ->
+            val pid = pids[index]
             // Google TV рисует ряд плитками 16:9 и растягивает в них постер: туда — кадр
             val backdrop = card.backdrop?.takeIf { wide }
             val builder = PreviewProgram.Builder()
@@ -543,7 +587,7 @@ object Channels {
                     else TvContractCompat.PreviewPrograms.ASPECT_RATIO_2_3
                 )
                 .setInternalProviderId(pid)
-                .setWeight(cards.size - index) // лаунчер ставит левее карточку с большим весом
+                .setWeight(ordered.size - index) // по документации лаунчер ставит левее карточку с большим весом
                 .setIntentUri(Uri.parse(cardIntent(card).toUri(Intent.URI_INTENT_SCHEME)))
             val overview = card.overview?.takeIf { it.isNotBlank() }
             val description = when {
@@ -556,23 +600,13 @@ object Channels {
 
             try {
                 val programId = existing[pid]
-                if (programId != null) {
+                if (index < keep && programId != null) {
                     resolver.update(TvContractCompat.buildPreviewProgramUri(programId), values, null, null)
                 } else {
                     resolver.insert(TvContractCompat.PreviewPrograms.CONTENT_URI, values)
                 }
             } catch (e: Exception) {
                 Log.e(TAG, "Карточка $pid не записана", e)
-            }
-        }
-
-        (existing.keys - seen).forEach { stale ->
-            existing[stale]?.let {
-                try {
-                    resolver.delete(TvContractCompat.buildPreviewProgramUri(it), null, null)
-                } catch (e: Exception) {
-                    Log.e(TAG, "Карточка $stale не удалена", e)
-                }
             }
         }
     }
