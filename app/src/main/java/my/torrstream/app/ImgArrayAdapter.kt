@@ -52,11 +52,17 @@ class ImgArrayAdapter(
         }
     }
 
+    /** Выделение ставим один раз, при первой раскладке списка. */
+    private var initialSelectionDone = false
+
     override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
         val view = super.getView(position, convertView, parent).apply {
             findViewById<TextView>(android.R.id.text1)?.configureTextView(position)
-            if (position == selectedItem) {
-                // Set focus on selected position
+            // Только при открытии: getView строки вызывается и при прокрутке — пункт ниже
+            // видимых (например, «Изменить адрес») тогда перерисовывал список, и выделение
+            // прыгало обратно на эту строку
+            if (position == selectedItem && !initialSelectionDone) {
+                initialSelectionDone = true
                 (parent as ListView).setSelectionFromTop(position, top)
             }
         }
@@ -85,6 +91,7 @@ class ImgArrayAdapter(
     fun setSelectedItem(position: Int) {
         if (selectedItem != position) {
             selectedItem = position
+            initialSelectionDone = false
             notifyDataSetChanged()
         }
     }
