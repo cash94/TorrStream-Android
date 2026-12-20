@@ -90,6 +90,7 @@
     <string name="player_hud_resolution">Resolution</string>
     <string name="player_hud_hdr" translatable="false">HDR</string>
     <string name="player_hud_sdr" translatable="false">SDR</string>
+    <string name="player_hud_dv" translatable="false">DOLBY VISION</string>
     <string name="player_unit_sec">%1$d s</string>
     <string name="player_unit_min">%1$d min</string>
     <string name="player_unit_hour">%1$d h</string>

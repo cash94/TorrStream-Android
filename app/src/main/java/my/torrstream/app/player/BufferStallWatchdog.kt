@@ -21,10 +21,12 @@ import androidx.media3.exoplayer.SeekParameters
  * что-то из трёх меняется.
  *
  * Поэтому: playWhenReady, BUFFERING, и за [STALL_MS] не изменились ни позиция, ни
- * bufferedPosition, ни конец скачанного в кольце, а впереди есть данные (у ExoPlayer не меньше
- * [DATA_AHEAD_MS] или в кольце не меньше [RING_AHEAD_BYTES]). Тогда — перемотка на ту же точку
- * (как VideoFreezeWatchdog: EXACT, на 1 мс назад). Встали снова на том же месте — сначала
- * сбросить кольцо (deep), чтобы перечитать с сервера новым соединением. Не больше
+ * bufferedPosition, ни конец скачанного в кольце, а впереди есть данные: у ExoPlayer не меньше
+ * [DATA_AHEAD_MS], если он не грузит, или [REBUFFER_MS], если грузит; или в кольце, из которого
+ * плеер сейчас читает, не меньше [RING_AHEAD_BYTES]. Читает мимо кольца (перемотали за окно) —
+ * скачанное в нём лежит у старого места, это ожидание раздачи, а не зависание. Тогда — перемотка
+ * на ту же точку (как VideoFreezeWatchdog: EXACT, на 1 мс назад). Встали снова на том же
+ * месте — сначала сбросить кольцо (deep), чтобы перечитать с сервера новым соединением. Не больше
  * [MAX_RECOVERIES] на серию, счёт сбрасывается, когда показ ушёл вперёд на [PROGRESS_RESET_MS].
  *
  * Что именно встало, сторож сообщает в [onStall] — оттуда отчёт диагностики (buffer_stall):
@@ -110,7 +112,11 @@ class BufferStallWatchdog(
         if (now - windowStartMs < STALL_MS) return
         val exoAhead = (buffered - position).coerceAtLeast(0L)
         val ringAhead = r?.first ?: 0L
-        if (exoAhead < DATA_AHEAD_MS && ringAhead < RING_AHEAD_BYTES) return // данных нет — ждём раздачу
+        // Пока ExoPlayer грузит, после остановки на подгрузку он сам ждёт [REBUFFER_MS] запаса —
+        // секунда-две в буфере при медленной раздаче не зависание. Не грузит, а данные есть —
+        // зависание при любом запасе
+        val exoEnough = if (player.isLoading) REBUFFER_MS else DATA_AHEAD_MS
+        if (exoAhead < exoEnough && ringAhead < RING_AHEAD_BYTES) return // данных нет — ждём раздачу
 
         windowStartMs = -1L
         if (lastRecoveryPosition >= 0 && position - lastRecoveryPosition > PROGRESS_RESET_MS) recoveries = 0
@@ -136,6 +142,8 @@ class BufferStallWatchdog(
         /** Рост буфера ExoPlayer меньше этого — не движение (округления позиций). */
         const val MOVE_MS = 200L
         const val DATA_AHEAD_MS = 1_000L
+        /** Media3 DEFAULT_BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS (StreamLoadControl его не меняет) и запас. */
+        const val REBUFFER_MS = 6_000L
         const val RING_AHEAD_BYTES = 4L * 1024 * 1024
         const val SAME_SPOT_MS = 5_000L
         const val PROGRESS_RESET_MS = 30_000L

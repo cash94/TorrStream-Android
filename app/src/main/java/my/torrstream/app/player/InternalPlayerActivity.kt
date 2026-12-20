@@ -76,6 +76,8 @@ import com.bumptech.glide.request.RequestListener
 import com.bumptech.glide.request.target.Target
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.datasource.HttpDataSource
 import android.text.SpannableStringBuilder
 import android.text.Spanned
@@ -242,6 +244,7 @@ class InternalPlayerActivity : AppCompatActivity() {
         private const val HUD_VALUE_COLOR = 0xFFFFFFFF.toInt()
         private const val HDR_BADGE_COLOR = 0xFFFFD27A.toInt()
         private const val SDR_BADGE_COLOR = 0xFFE4E4EC.toInt()
+        private val DV_CODECS = listOf("dvhe.", "dvh1.", "dvav.", "dva1.", "dav1.")
         /** Запас буфера: красный — вот-вот встанет, жёлтый — впритык, зелёный — с запасом. */
         private const val HUD_LOW_COLOR = 0xFFFF8A80.toInt()
         private const val HUD_MID_COLOR = 0xFFFFD166.toInt()
@@ -540,6 +543,9 @@ class InternalPlayerActivity : AppCompatActivity() {
 
     /** Отрисовка ASS через libass — только у ExoPlayer, у libVLC она своя. */
     private var assSubtitles: AssSubtitles? = null
+    private lateinit var seekPreview: SeekPreview
+    /** Заголовки запросов к серверу этого запуска — для превью кадров. */
+    private var streamHeaders: Map<String, String> = emptyMap()
 
     /** Битстрим после паузы — пересоздать выход, чтобы ресивер захватился снова. */
     private var passthroughRestart: PassthroughRestart? = null
@@ -719,6 +725,7 @@ class InternalPlayerActivity : AppCompatActivity() {
         videoInfoView = findViewById(R.id.playerVideoInfo)
         controlsPanel = findViewById(R.id.controlsPanel)
         seekBar = findViewById(R.id.seekBar)
+        seekPreview = SeekPreview(findViewById(R.id.playerRoot), seekBar, ::previewSourceFactory)
         positionText = findViewById(R.id.positionText)
         durationText = findViewById(R.id.durationText)
         chapterTitleView = findViewById(R.id.chapterTitle)
@@ -1719,12 +1726,16 @@ class InternalPlayerActivity : AppCompatActivity() {
         return maxOf(average, (stats.floor - first[1]).toDouble() / span)
     }
 
-    /** Для [BufferStallWatchdog]: кольцо этого файла — (байт впереди, конец скачанного). */
+    /**
+     * Для [BufferStallWatchdog]: кольцо этого файла — (байт впереди, конец скачанного). Байты
+     * впереди считаются, только пока плеер читает из кольца: после перемотки за окно он читает
+     * мимо, а скачанное лежит у старого места и к текущей позиции отношения не имеет.
+     */
     private fun ringOf(p: Player): Pair<Long, Long>? {
         if (usingVlc) return null
         val stats = readAhead.stats() ?: return null
         if (stats.key != p.currentMediaItem?.localConfiguration?.uri?.toString()) return null
-        return stats.aheadBytes to stats.end
+        return (if (stats.readers > 0) stats.aheadBytes else 0L) to stats.end
     }
 
     /**
@@ -2060,16 +2071,20 @@ class InternalPlayerActivity : AppCompatActivity() {
     private fun updateHdrBadge(format: Format?) {
         videoTrackFormat = format
         val video = format?.sampleMimeType?.startsWith("video/") == true || (format?.width ?: 0) > 0
-        val badge = when (format?.colorInfo?.colorTransfer) {
-            C.COLOR_TRANSFER_ST2084, C.COLOR_TRANSFER_HLG -> R.string.player_hud_hdr
-            C.COLOR_TRANSFER_SDR, C.COLOR_TRANSFER_SRGB, C.COLOR_TRANSFER_GAMMA_2_2 ->
-                R.string.player_hud_sdr
-            else -> null // Missing or unrecognised colour metadata is not proof of SDR.
+        val badge = when {
+            // Раньше цвета: у DV в MP4 (profile 5) цветовых данных нет — плашки не было вовсе
+            isDolbyVision(format) && playsAsDolbyVision() -> R.string.player_hud_dv
+            else -> when (format?.colorInfo?.colorTransfer) {
+                C.COLOR_TRANSFER_ST2084, C.COLOR_TRANSFER_HLG -> R.string.player_hud_hdr
+                C.COLOR_TRANSFER_SDR, C.COLOR_TRANSFER_SRGB, C.COLOR_TRANSFER_GAMMA_2_2 ->
+                    R.string.player_hud_sdr
+                else -> null // Missing or unrecognised colour metadata is not proof of SDR.
+            }
         }
         if (!video || badge == null) {
             hdrBadgeView.visibility = View.GONE
         } else {
-            val hdr = badge == R.string.player_hud_hdr
+            val hdr = badge != R.string.player_hud_sdr
             hdrBadgeView.setText(badge)
             hdrBadgeView.setBackgroundResource(
                 if (hdr) R.drawable.player_hdr_badge_bg else R.drawable.player_sdr_badge_bg,
@@ -2078,6 +2093,37 @@ class InternalPlayerActivity : AppCompatActivity() {
             hdrBadgeView.visibility = View.VISIBLE
         }
         updateVideoInfoLine()
+    }
+
+    /** Дорожка Dolby Vision: по mime или строке codecs (dvhe/dvh1 — HEVC, dvav/dva1 — AVC, dav1 — AV1). */
+    private fun isDolbyVision(format: Format?): Boolean {
+        format ?: return false
+        if (format.sampleMimeType == MimeTypes.VIDEO_DOLBY_VISION) return true
+        val codecs = format.codecs ?: return false
+        return DV_CODECS.any { codecs.startsWith(it) }
+    }
+
+    /**
+     * Играет ли DV как DV, а не базовым слоем HDR10 на обычном декодере HEVC (Media3 так делает
+     * для profile 8, когда декодера DV нет; мы — после сбоя декодера DV). Декодер уже известен —
+     * по нему, ещё нет — есть ли в устройстве декодер DV вообще.
+     */
+    private fun playsAsDolbyVision(): Boolean {
+        if (DolbyVisionBaseLayer.forceBaseLayer) return false
+        val dv = dolbyVisionDecoders
+        if (dv.isEmpty()) return false
+        val current = playbackInfo.videoDecoder ?: return true
+        return current in dv
+    }
+
+    /** Имена декодеров Dolby Vision устройства: за время жизни процесса не меняются. */
+    private val dolbyVisionDecoders: Set<String> by lazy {
+        try {
+            MediaCodecUtil.getDecoderInfos(MimeTypes.VIDEO_DOLBY_VISION, false, false)
+                .map { it.name }.toSet()
+        } catch (e: Exception) {
+            emptySet()
+        }
     }
 
     /**
@@ -2854,7 +2900,10 @@ class InternalPlayerActivity : AppCompatActivity() {
 
     // region seek read-out
 
-    private val hideSeekOverlay = Runnable { seekOverlay.visibility = View.GONE }
+    private val hideSeekOverlay = Runnable {
+        seekOverlay.visibility = View.GONE
+        seekPreview.hide()
+    }
 
     /**
      * Runs on every scrub keypress: works out the direction, how long that direction has been
@@ -2885,6 +2934,8 @@ class InternalPlayerActivity : AppCompatActivity() {
         seekOverlayDirection.text = if (direction > 0) "▶▶" else "◀◀"
         seekOverlayStep.text = getString(R.string.player_seek_step, stepSec)
         seekOverlay.visibility = View.VISIBLE
+        seekPreview.setMedia(player?.currentMediaItem?.localConfiguration?.uri)
+        seekPreview.show(targetMs, durationMs, formatTime(targetMs))
         handler.removeCallbacks(hideSeekOverlay)
         handler.postDelayed(hideSeekOverlay, SEEK_OVERLAY_HIDE_MS)
     }
@@ -2933,6 +2984,10 @@ class InternalPlayerActivity : AppCompatActivity() {
         if (!scrubbing) positionText.text = formatTime(position)
         updateChapterTitle(position)
         updateChapterMarkers(duration)
+        chapterMarkersView.setSkipRanges(
+            skipRanges.map { it.startMs to it.endMs },
+            duration.takeIf { it > 0L && it != C.TIME_UNSET } ?: 0L,
+        )
 
         updateClock()
         updateStatusLine(position, duration)
@@ -3917,6 +3972,7 @@ class InternalPlayerActivity : AppCompatActivity() {
     private fun initPlayer() {
         usbAudio = AudioOutput.isUsbOutput(this)
         val headers = intent.getStringArrayExtra(Extras.HEADERS).toHeaderMap()
+        streamHeaders = headers
         val newPlayer = if (usingVlc) buildVlcPlayer(headers) else buildExoPlayer(headers)
 
         newPlayer.addListener(playerListener)
@@ -3972,6 +4028,17 @@ class InternalPlayerActivity : AppCompatActivity() {
         subtitleScale = Prefs.PLAYER_SUBTITLE_SCALES[playerSubtitleSize],
         autoAdvance = autoNext,
     )
+
+    /** Превью кадров: прямо с сервера (не через кольцо), разборщики — как у плеера. */
+    private fun previewSourceFactory(): MediaSource.Factory {
+        val http = DefaultHttpDataSource.Factory()
+            .setAllowCrossProtocolRedirects(true)
+            .setConnectTimeoutMs(15_000)
+            .setReadTimeoutMs(30_000)
+            .apply { if (streamHeaders.isNotEmpty()) setDefaultRequestProperties(streamHeaders) }
+        val source = DefaultDataSource.Factory(this, http)
+        return assSubtitles?.previewSourceFactory(source) ?: DefaultMediaSourceFactory(source)
+    }
 
     private fun buildExoPlayer(headers: Map<String, String>): Player {
         val httpFactory = DefaultHttpDataSource.Factory()
@@ -4790,6 +4857,7 @@ class InternalPlayerActivity : AppCompatActivity() {
         unregisterAudioDeviceCallback()
         handler.removeCallbacksAndMessages(null)
         releasePlayer()
+        seekPreview.release()
         readAhead.release()
         super.onDestroy()
     }

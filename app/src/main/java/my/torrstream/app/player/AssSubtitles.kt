@@ -103,6 +103,13 @@ class AssSubtitles(context: Context) {
         }
     }
 
+    /**
+     * Для превью кадров (SeekPreview): те же разборщики, но субтитры libass не трогают, и
+     * сбой — сразу ошибка, а не ожидание раздачи.
+     */
+    fun previewSourceFactory(dataSource: DataSource.Factory): MediaSource.Factory =
+        DefaultMediaSourceFactory(dataSource, AssExtractors(null, preview = true))
+
     fun renderersFactory(base: RenderersFactory): RenderersFactory = base.withAssSupport(handler)
 
     /**
@@ -147,7 +154,10 @@ class AssSubtitles(context: Context) {
         handler.release()
     }
 
-    private inner class AssExtractors(private val item: MediaItem?) : ExtractorsFactory {
+    private inner class AssExtractors(
+        private val item: MediaItem?,
+        private val preview: Boolean = false,
+    ) : ExtractorsFactory {
         private val base = DefaultExtractorsFactory()
 
         override fun createExtractors(): Array<Extractor> = withAss(base.createExtractors())
@@ -158,8 +168,9 @@ class AssSubtitles(context: Context) {
         private fun withAss(extractors: Array<Extractor>): Array<Extractor> {
             // Повреждённое место в MKV — пропустить до следующего кластера (MatroskaResyncExtractor)
             // Слой улучшения Dolby Vision 7 — конвертеру (Dv7Converter)
-            val matroska = if (item == currentItem) Dv7Converter.AssMatroska(parsers, handler)
-            else Dv7Converter.Matroska(preloadParsers)
+            val forPlayback = !preview && item == currentItem
+            val matroska = if (forPlayback) Dv7Converter.AssMatroska(parsers, handler)
+            else Dv7Converter.Matroska(if (preview) SubtitleParser.Factory.UNSUPPORTED else preloadParsers)
             // Индекс за цепочкой SeekHead — найти до начала разбора (MkvCuesLink)
             val mkv = MkvCuesLink(MatroskaResyncExtractor(matroska), matroska)
             extractors.forEachIndexed { i, extractor ->
@@ -174,7 +185,12 @@ class AssSubtitles(context: Context) {
             // как HEVC (DolbyVisionBaseLayer, снаружи: видит формат уже после конвертера);
             // profile 10 без декодера DV — как AV1 (Dv10AsAv1)
             // Blu-ray (.m2ts) — пакеты по 192 байта, Media3 знает только 188 (M2tsExtractor)
-            val all = listOf<Extractor>(M2tsExtractor(if (item == currentItem) parsers else preloadParsers)) + extractors
+            val m2tsParsers = when {
+                preview -> SubtitleParser.Factory.UNSUPPORTED
+                forPlayback -> parsers
+                else -> preloadParsers
+            }
+            val all = listOf<Extractor>(M2tsExtractor(m2tsParsers)) + extractors
             return Array(all.size) {
                 SeekGuardExtractor(DolbyVisionBaseLayerExtractor(Dv7Converter.wrap(all[it])))
             }

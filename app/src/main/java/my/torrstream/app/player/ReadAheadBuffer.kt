@@ -50,6 +50,8 @@ data class ReadAheadStats(
     val bytesPerSecond: Long,
     val reconnects: Int,
     val state: String,
+    /** Сколько читателей плеера сейчас в окне; 0 — плеер читает мимо кольца (или никто не читает). */
+    val readers: Int,
 )
 
 /**
@@ -272,6 +274,9 @@ class ReadAheadSession internal constructor(
     }
 
     fun stats(): ReadAheadStats = lock.withLock {
+        // Поток загрузки может висеть в чтении с сервера — тогда сам отсчётов не берёт, и в
+        // скорости осталась бы последняя ненулевая
+        sampleRate()
         val floor = floor()
         val state = when {
             closed -> "closed"
@@ -293,6 +298,7 @@ class ReadAheadSession internal constructor(
             bytesPerSecond = rate(),
             reconnects = reconnects,
             state = state,
+            readers = readers.size,
         )
     }
 
