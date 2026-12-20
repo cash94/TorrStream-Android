@@ -2935,7 +2935,7 @@ class InternalPlayerActivity : AppCompatActivity() {
         seekOverlayStep.text = getString(R.string.player_seek_step, stepSec)
         seekOverlay.visibility = View.VISIBLE
         seekPreview.setMedia(player?.currentMediaItem?.localConfiguration?.uri)
-        seekPreview.show(targetMs, durationMs, formatTime(targetMs))
+        seekPreview.show(targetMs, durationMs, formatTime(targetMs), (player as? ExoPlayer)?.videoFormat)
         handler.removeCallbacks(hideSeekOverlay)
         handler.postDelayed(hideSeekOverlay, SEEK_OVERLAY_HIDE_MS)
     }

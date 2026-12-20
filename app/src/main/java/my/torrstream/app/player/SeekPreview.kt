@@ -19,6 +19,7 @@ import android.widget.SeekBar
 import android.widget.TextView
 import androidx.annotation.OptIn
 import androidx.core.content.ContextCompat
+import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.effect.Presentation
@@ -37,7 +38,13 @@ import com.google.common.util.concurrent.Futures
  * ключевой кадр (CLOSEST_SYNC — не надо декодировать всё от него до точки), уменьшенный до
  * [FRAME_HEIGHT]. Декодеры — только программные: аппаратный на многих приставках один, и второй
  * экземпляр рядом с показом оборвал бы сам фильм. Нет программного (4K Dolby Vision и т. п.) —
- * превью просто нет.
+ * превью просто нет. Проверяем это до первого запроса ([canDecode]): во многих прошивках
+ * Mediatek/MStar (Changhong и др.) программные H.264/HEVC вырезаны, и тогда FrameExtractor не
+ * падает, а молча ждёт кадр вечно — над полосой висела чёрная плитка.
+ *
+ * FrameExtractor внутри один на процесс, и задачи у него идут строго по очереди: зависшая
+ * задача держит все следующие. Поэтому кадр, не пришедший за [FRAME_TIMEOUT_MS], выключает
+ * превью до перезапуска приложения ([stuck]).
  *
  * Поток идёт с торрента, каждый кадр — это кусок файла у ключевого кадра, который TorrServer
  * должен скачать. Поэтому: запрос в работе всегда один; пока он идёт, ползунок мог уехать —
@@ -98,6 +105,8 @@ class SeekPreview(
     }
 
     private var uri: Uri? = null
+    /** Есть ли программный декодер для видео: по «mime|codecs», чтобы не спрашивать систему на каждом шаге. */
+    private val decodable = HashMap<String, Boolean>()
     private var extractor: FrameExtractor? = null
     private var failures = 0
     private var disabled = Build.VERSION.SDK_INT < Build.VERSION_CODES.N
@@ -129,8 +138,8 @@ class SeekPreview(
     }
 
     /** Ползунок в [targetMs] из [durationMs]: показать кадр (из кэша или когда извлечётся). */
-    fun show(targetMs: Long, durationMs: Long, timeText: String) {
-        if (disabled || uri == null || durationMs <= 0) return
+    fun show(targetMs: Long, durationMs: Long, timeText: String, video: Format?) {
+        if (stuck || disabled || uri == null || durationMs <= 0 || !canDecode(video)) return
         val bucket = targetMs / BUCKET_MS
         wanted = bucket
         wantedMs = targetMs
@@ -140,6 +149,20 @@ class SeekPreview(
         place(targetMs, durationMs)
         view.visibility = View.VISIBLE
         if (cached == null) extractNext()
+    }
+
+    /** Справится ли с этим видео программный декодер (с запасными mime, как у Dolby Vision). */
+    private fun canDecode(video: Format?): Boolean {
+        val mime = video?.sampleMimeType ?: return false
+        return decodable.getOrPut(mime + "|" + video.codecs) {
+            val found = try {
+                MediaCodecUtil.getDecoderInfosSoftMatch(softwareOnly, video, false, false).isNotEmpty()
+            } catch (e: Exception) {
+                false
+            }
+            if (!found) Log.i(TAG, "no software decoder for $mime ${video.codecs}: preview off")
+            found
+        }
     }
 
     fun hide() {
@@ -198,8 +221,16 @@ class SeekPreview(
         inFlight = bucket
         val startedAt = android.os.SystemClock.elapsedRealtime()
         val future = ex.getFrame(positionMs)
+        val timeout = Runnable {
+            if (inFlight != bucket || ex !== extractor) return@Runnable
+            Log.w(TAG, "no frame for $positionMs ms in $FRAME_TIMEOUT_MS ms: preview off until restart")
+            stuck = true
+            hide()
+        }
+        view.postDelayed(timeout, FRAME_TIMEOUT_MS)
         Futures.addCallback(future, object : FutureCallback<FrameExtractor.Frame> {
             override fun onSuccess(result: FrameExtractor.Frame) {
+                view.removeCallbacks(timeout)
                 if (ex !== extractor) return
                 inFlight = -1L
                 failures = 0
@@ -212,6 +243,7 @@ class SeekPreview(
             }
 
             override fun onFailure(t: Throwable) {
+                view.removeCallbacks(timeout)
                 if (ex !== extractor) return
                 inFlight = -1L
                 Log.w(TAG, "preview at $positionMs ms failed: $t")
@@ -241,5 +273,11 @@ class SeekPreview(
         const val BORDER_DP = 2f
         const val LIFT_DP = 8f
         const val MAX_FAILURES = 3
+        /** Первый кадр с холодной раздачи — до ~10 с; дольше — значит, извлекатель завис. */
+        const val FRAME_TIMEOUT_MS = 30_000L
+
+        /** Извлекатель процесса завис (см. KDoc класса): до перезапуска приложения превью нет. */
+        @Volatile
+        var stuck = false
     }
 }
