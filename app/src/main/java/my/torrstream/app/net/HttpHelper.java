@@ -3,6 +3,7 @@ package my.torrstream.app.net;
 import android.content.Context;
 import android.net.Uri;
 import android.os.Build;
+import android.os.LocaleList;
 
 import com.btr.proxy.selector.pac.PacProxySelector;
 
@@ -32,14 +33,20 @@ import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.UnsupportedEncodingException;
 import java.net.InetAddress;
+import java.net.URLConnection;
 import java.net.UnknownHostException;
 import java.security.KeyManagementException;
 import java.security.NoSuchAlgorithmException;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.zip.GZIPInputStream;
 import java.util.zip.InflaterInputStream;
 
@@ -67,6 +74,7 @@ public class HttpHelper {
     public static String userAgent = "Mozilla/5.0";
 
     private static final String PREF_WEB_UA = "web_user_agent";
+    private static final Pattern CHROME_VERSION = Pattern.compile("Chrome/(\\d{1,6})");
     private static boolean savedUaLoaded = false;
 
     /**
@@ -98,15 +106,66 @@ public class HttpHelper {
         return userAgent;
     }
 
-    /** Запросам без своего User-Agent — UA WebView вместо «okhttp/3.12.13» */
+    /**
+     * Accept-Language, какой шлёт WebView: языки системы, в конце английский; с Chrome 72 при них
+     * ещё и базовый язык («ru-RU,ru;q=0.9,en-US;q=0.8,en;q=0.7», раньше «ru-RU,en-US;q=0.9»). Сервер узнаёт устройство без clientId
+     * по адресу, User-Agent и языку — без языка те же запросы записывались вторым устройством.
+     */
+    public static String acceptLanguage() {
+        ArrayList<String> tags = new ArrayList<>();
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            LocaleList locales = LocaleList.getDefault();
+            for (int i = 0; i < locales.size(); i++) tags.add(locales.get(i).toLanguageTag());
+        } else {
+            tags.add(Locale.getDefault().toLanguageTag());
+        }
+        Matcher engine = CHROME_VERSION.matcher(String.valueOf(webUserAgent()));
+        return acceptLanguage(tags, !engine.find() || Integer.parseInt(engine.group(1)) >= 72);
+    }
+
+    static String acceptLanguage(List<String> tags, boolean withBase) {
+        ArrayList<String> languages = new ArrayList<>(tags);
+        if (!languages.contains("en-US")) languages.add("en-US");
+        ArrayList<String> expanded = new ArrayList<>();
+        for (int i = 0; i < languages.size(); i++) {
+            String tag = languages.get(i);
+            if (!expanded.contains(tag)) expanded.add(tag);
+            // Базовый язык — после последнего из его вариантов: «en-GB,en-US,en»
+            String base = tag.split("-")[0];
+            boolean more = i + 1 < languages.size() && languages.get(i + 1).split("-")[0].equals(base);
+            if (withBase && !more && !expanded.contains(base)) expanded.add(base);
+        }
+        StringBuilder header = new StringBuilder();
+        int q = 10;
+        for (String tag : expanded) {
+            if (header.length() > 0) header.append(',');
+            header.append(tag);
+            if (q < 10) header.append(";q=0.").append(q);
+            if (q > 1) q--;
+        }
+        return header.toString();
+    }
+
+    /** Запросам без своих заголовков — User-Agent и язык WebView вместо «okhttp/3.12.13» */
     public static final Interceptor USER_AGENT_INTERCEPTOR = chain -> {
         Request request = chain.request();
+        Request.Builder builder = request.newBuilder();
         String ua = webUserAgent();
         if (request.header("User-Agent") == null && ua != null && !ua.isEmpty()) {
-            request = request.newBuilder().header("User-Agent", ua).build();
+            builder.header("User-Agent", ua);
         }
-        return chain.proceed(request);
+        if (request.header("Accept-Language") == null) {
+            builder.header("Accept-Language", acceptLanguage());
+        }
+        return chain.proceed(builder.build());
     };
+
+    /** То же для HttpURLConnection: сама она шлёт «Dalvik/…» и без языка. Звать до своих заголовков. */
+    public static void applyDeviceHeaders(URLConnection connection) {
+        String ua = webUserAgent();
+        if (ua != null && !ua.isEmpty()) connection.setRequestProperty("User-Agent", ua);
+        connection.setRequestProperty("Accept-Language", acceptLanguage());
+    }
 
     private static InetAddress getByIp(String host) {
         try {

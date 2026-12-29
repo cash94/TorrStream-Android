@@ -101,6 +101,9 @@
     <string name="player_decoder_hardware_desc">Hardware only. No sound where AC3/DTS is unsupported</string>
     <string name="player_decoder_software_desc">Software first. Helps with AVI (DivX/Xvid), loads the CPU</string>
     <string name="player_playback_failed">Cannot play: %1$s</string>
+    <string name="player_not_video_program">This is not a video but a program — the torrent is probably fake</string>
+    <string name="player_not_video_archive">This is an archive, not a video — choose another torrent</string>
+    <string name="player_not_video_disc">This is a Blu-ray service file — choose the .m2ts file</string>
     <string name="player_format_unsupported">This device cannot decode this format: %1$s</string>
     <string name="player_decoder">Decoder</string>
     <string name="player_engine">Engine</string>

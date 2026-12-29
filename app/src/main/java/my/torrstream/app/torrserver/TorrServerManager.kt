@@ -71,6 +71,7 @@ object TorrServerManager {
     /** Короткий клиент для проверки порта: сервер на этом же устройстве отвечает сразу */
     private val probeClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
+            .addInterceptor(HttpHelper.USER_AGENT_INTERCEPTOR)
             .connectTimeout(1500, TimeUnit.MILLISECONDS)
             .readTimeout(1500, TimeUnit.MILLISECONDS)
             .build()

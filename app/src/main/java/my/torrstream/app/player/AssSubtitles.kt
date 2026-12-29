@@ -158,7 +158,7 @@ class AssSubtitles(context: Context) {
         private val item: MediaItem?,
         private val preview: Boolean = false,
     ) : ExtractorsFactory {
-        private val base = DefaultExtractorsFactory()
+        private val base = baseExtractorsFactory()
 
         override fun createExtractors(): Array<Extractor> = withAss(base.createExtractors())
 
@@ -197,7 +197,17 @@ class AssSubtitles(context: Context) {
         }
     }
 
-    private companion object {
+    internal companion object {
+        /**
+         * Штатный набор разборщиков без разбора зависимостей кадров в MP4: чтобы узнать, нужен ли
+         * кадр другим, Mp4Extractor (1.11.1) читает заголовок NAL вместе с длиной и на пустом NAL
+         * (длина 0) берёт байты следующего. Дальше — «byteCount=-1» и «Invalid NAL length», фильм
+         * закрывался (16 отчётов 1.1.49–1.1.52). Разбор нужен лишь, чтобы выбрасывать опоздавшие кадры
+         * до декодера, в MKV его нет вовсе.
+         */
+        fun baseExtractorsFactory(): DefaultExtractorsFactory =
+            DefaultExtractorsFactory().experimentalSetCodecsToParseWithinGopSampleDependencies(0)
+
         const val MATCH = ViewGroup.LayoutParams.MATCH_PARENT
 
         /** На 4K-экране рисуем как на 1080p и растягиваем: libass считает на процессоре. */

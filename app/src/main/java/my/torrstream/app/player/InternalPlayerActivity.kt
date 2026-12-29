@@ -52,6 +52,7 @@ import my.torrstream.app.helpers.ServerCookies
 import my.torrstream.app.helpers.coverDisplayCutout
 import my.torrstream.app.helpers.isTvBox
 import my.torrstream.app.helpers.hideSystemUI
+import my.torrstream.app.net.HttpHelper
 import java.net.URL
 import androidx.media3.common.C
 import androidx.media3.common.Format
@@ -344,6 +345,9 @@ class InternalPlayerActivity : AppCompatActivity() {
 
         /** «Жди» для сторожей Media3, см. buildExoPlayer. */
         private const val WAIT_FOREVER_MS = Int.MAX_VALUE
+
+        /** «Играет», а позиция стоит — встал звуковой выход; ждать 10 с, как Media3, незачем. */
+        private const val STUCK_PLAYING_MS = 6_000
         private const val CONTAINER_RETRY_DELAY_MS = 2_000L
         private const val AUDIO_OUTPUT_RETRY_DELAY_MS = 2_500L
     }
@@ -981,9 +985,22 @@ class InternalPlayerActivity : AppCompatActivity() {
                     context, extensionRendererMode, selector, enableDecoderFallback,
                     eventHandler, eventListener, allowedVideoJoiningTimeMs, out,
                 )
+                val dropped = DefaultRenderersFactory.MAX_DROPPED_VIDEO_FRAME_COUNT_TO_NOTIFY
+                // Тот же рендерер с теми же настройками, но переживает отказ декодера сменить поверхность
+                val platform = out.indexOfFirst { it.javaClass == MediaCodecVideoRenderer::class.java }
+                if (platform >= 0) out[platform] = SurfaceSafeVideoRenderer(
+                    MediaCodecVideoRenderer.Builder(context)
+                        .setCodecAdapterFactory(codecAdapterFactory)
+                        .setMediaCodecSelector(selector)
+                        .setAllowedJoiningTimeMs(allowedVideoJoiningTimeMs)
+                        .setEnableDecoderFallback(enableDecoderFallback)
+                        .setEventHandler(eventHandler)
+                        .setEventListener(eventListener)
+                        .setMaxDroppedFramesToNotify(dropped)
+                        .experimentalSetParseAv1SampleDependencies(true),
+                )
                 out.removeAll { it is ExperimentalFfmpegVideoRenderer || it is Libdav1dVideoRenderer }
                 if (videoMode == Prefs.DECODER_HARDWARE) return
-                val dropped = DefaultRenderersFactory.MAX_DROPPED_VIDEO_FRAME_COUNT_TO_NOTIFY
                 val software = listOf(
                     ExperimentalFfmpegVideoRenderer(
                         allowedVideoJoiningTimeMs, eventHandler, eventListener, dropped,
@@ -2641,6 +2658,7 @@ class InternalPlayerActivity : AppCompatActivity() {
         return try {
             val url = URL("$api?tmdb_id=$tmdbId&season=$season&episode=$episode")
             connection = (url.openConnection() as HttpURLConnection).apply {
+                HttpHelper.applyDeviceHeaders(this)
                 requestMethod = "GET"
                 connectTimeout = 8_000
                 readTimeout = 8_000
@@ -2872,6 +2890,7 @@ class InternalPlayerActivity : AppCompatActivity() {
             }.toString()
 
             connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                HttpHelper.applyDeviceHeaders(this)
                 requestMethod = "POST"
                 connectTimeout = 8_000
                 readTimeout = 8_000
@@ -3492,6 +3511,7 @@ class InternalPlayerActivity : AppCompatActivity() {
                     put("clientId", clientId)
                 }.toString()
                 connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                    HttpHelper.applyDeviceHeaders(this)
                     requestMethod = "POST"
                     connectTimeout = 8_000
                     readTimeout = 8_000
@@ -3533,6 +3553,7 @@ class InternalPlayerActivity : AppCompatActivity() {
             var connection: HttpURLConnection? = null
             try {
                 connection = (URL(url).openConnection() as HttpURLConnection).apply {
+                    HttpHelper.applyDeviceHeaders(this)
                     connectTimeout = 8_000
                     readTimeout = 8_000
                     ServerCookies.forUrl(url)?.let { setRequestProperty("Cookie", it) }
@@ -3902,6 +3923,7 @@ class InternalPlayerActivity : AppCompatActivity() {
         var connection: HttpURLConnection? = null
         return try {
             connection = (URL("$base/cache").openConnection() as HttpURLConnection).apply {
+                HttpHelper.applyDeviceHeaders(this)
                 requestMethod = "POST"
                 connectTimeout = 4_000
                 readTimeout = 4_000
@@ -4071,6 +4093,7 @@ class InternalPlayerActivity : AppCompatActivity() {
             // плеер (8 отчётов 1.1.42). И «доиграл, но не кончился» — ошибка в длительности файла
             .setStuckBufferingDetectionTimeoutMs(WAIT_FOREVER_MS)
             .setStuckPlayingNotEndingTimeoutMs(WAIT_FOREVER_MS)
+            .setStuckPlayingDetectionTimeoutMs(STUCK_PLAYING_MS)
             .build()
             .also { exo ->
                 // Без автопереключения серий ExoPlayer встаёт в конце серии, а не уходит на
@@ -4426,7 +4449,10 @@ class InternalPlayerActivity : AppCompatActivity() {
             // приняла кадр; выход звука), или декодер 4K споткнулся посреди фильма: собрать заново на
             // том же месте. Раньше первое считалось сбоем видеодекодера и уводило в программный, а
             // второе — сразу в libVLC
-            if (!usingVlc && (error.isPlayerFailure() || error.isMidPlaybackDecoderFailure())) {
+            // Туда же — декодер, который отобрала система (другому приложению)
+            if (!usingVlc && (error.isPlayerFailure() || error.isMidPlaybackDecoderFailure() ||
+                        error.errorCode == PlaybackException.ERROR_CODE_DECODING_RESOURCES_RECLAIMED)
+            ) {
                 if (lastPlayerRestartAt < 0 || lastPosition > lastPlayerRestartAt + RESTART_HELPED_MS) playerRestarts = 0
                 if (playerRestarts < MAX_PLAYER_RESTARTS) {
                     playerRestarts++
@@ -4521,18 +4547,27 @@ class InternalPlayerActivity : AppCompatActivity() {
                 currentTorrTarget() != null
             ) {
                 containerRetries++
-                reportDiagnostics(
-                    PlaybackDiagnostics.KIND_CONTAINER_RETRY,
-                    "container not recognized, reopening #$containerRetries",
-                    error,
-                    probeStream = true,
-                )
-                Log.w(TAG, "Container not recognized, reopening #$containerRetries")
-                handler.postDelayed({
-                    // В кольце те же байты, что не разобрались, — взять заново с сервера
-                    readAhead.invalidate()
-                    if (!isFinishing && !stoppedInBackground) restartPlayer("container retry")
-                }, CONTAINER_RETRY_DELAY_MS * containerRetries)
+                val url = player?.currentMediaItem?.localConfiguration?.uri?.toString()
+                if (containerRetries > 1 || url == null) {
+                    retryContainer(error)
+                    return
+                }
+                // Первый отказ: вдруг это и не видео (NotVideo) — тогда сказать сразу
+                lifecycleScope.launch {
+                    val kind = withContext(Dispatchers.IO) { NotVideo.probe(url, streamHeaders) }
+                    if (isFinishing) return@launch
+                    if (kind == null) {
+                        retryContainer(error)
+                        return@launch
+                    }
+                    Log.w(TAG, "Not a video: $kind")
+                    App.toast(when (kind) {
+                        NotVideo.Kind.PROGRAM -> R.string.player_not_video_program
+                        NotVideo.Kind.ARCHIVE -> R.string.player_not_video_archive
+                        NotVideo.Kind.DISC_SERVICE -> R.string.player_not_video_disc
+                    }, true)
+                    finish()
+                }
                 return
             }
 
@@ -4604,6 +4639,21 @@ class InternalPlayerActivity : AppCompatActivity() {
             )
             App.toast(getString(R.string.player_playback_failed, detail), true)
             finish()
+        }
+
+        private fun retryContainer(error: PlaybackException) {
+            reportDiagnostics(
+                PlaybackDiagnostics.KIND_CONTAINER_RETRY,
+                "container not recognized, reopening #$containerRetries",
+                error,
+                probeStream = true,
+            )
+            Log.w(TAG, "Container not recognized, reopening #$containerRetries")
+            handler.postDelayed({
+                // В кольце те же байты, что не разобрались, — взять заново с сервера
+                readAhead.invalidate()
+                if (!isFinishing && !stoppedInBackground) restartPlayer("container retry")
+            }, CONTAINER_RETRY_DELAY_MS * containerRetries)
         }
 
         /**

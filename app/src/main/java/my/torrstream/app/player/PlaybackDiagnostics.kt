@@ -30,6 +30,7 @@ import my.torrstream.app.BuildConfig
 import my.torrstream.app.helpers.ServerCookies
 import my.torrstream.app.helpers.isGoogleTV
 import my.torrstream.app.helpers.isTvBox
+import my.torrstream.app.net.HttpHelper
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -219,6 +220,7 @@ object PlaybackDiagnostics {
         var connection: HttpURLConnection? = null
         try {
             connection = (URL("$base/torrents").openConnection() as HttpURLConnection).apply {
+                HttpHelper.applyDeviceHeaders(this)
                 requestMethod = "POST"
                 connectTimeout = 5_000
                 readTimeout = 5_000
@@ -262,6 +264,7 @@ object PlaybackDiagnostics {
         var connection: HttpURLConnection? = null
         return try {
             connection = (URL(url).openConnection() as HttpURLConnection).apply {
+                HttpHelper.applyDeviceHeaders(this)
                 connectTimeout = 8_000
                 readTimeout = 8_000
                 setRequestProperty("Range", "bytes=0-63")
@@ -300,6 +303,7 @@ object PlaybackDiagnostics {
         var connection: HttpURLConnection? = null
         return try {
             connection = (URL("$base/echo").openConnection() as HttpURLConnection).apply {
+                HttpHelper.applyDeviceHeaders(this)
                 connectTimeout = 4_000
                 readTimeout = 4_000
                 headers.forEach { (key, value) -> setRequestProperty(key, value) }
@@ -344,6 +348,7 @@ object PlaybackDiagnostics {
         var connection: HttpURLConnection? = null
         return try {
             connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                HttpHelper.applyDeviceHeaders(this)
                 requestMethod = "POST"
                 connectTimeout = 10_000
                 readTimeout = 10_000

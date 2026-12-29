@@ -96,6 +96,9 @@
     <string name="player_decoder_hardware_desc">仅硬件解码。不支持 AC3/DTS 的设备将没有声音</string>
     <string name="player_decoder_software_desc">优先软件解码。对 AVI (DivX/Xvid) 有帮助，占用处理器</string>
     <string name="player_playback_failed">无法播放：%1$s</string>
+    <string name="player_not_video_program">这不是视频，而是程序 - 该种子可能是假的</string>
+    <string name="player_not_video_archive">这是压缩包，不是视频 - 请选择其他种子</string>
+    <string name="player_not_video_disc">这是蓝光辅助文件 - 请选择 .m2ts 文件</string>
     <string name="player_format_unsupported">此设备无法解码该格式：%1$s</string>
     <string name="player_decoder">解码器</string>
     <string name="player_engine">引擎</string>

@@ -19,8 +19,6 @@ import androidx.media3.extractor.ForwardingExtractorOutput;
 import androidx.media3.extractor.TrackOutput;
 import androidx.media3.extractor.text.SubtitleParser;
 import io.github.peerless2012.ass.media.AssHandler;
-import io.github.peerless2012.ass.media.extractor.AssMatroskaExtractor;
-import androidx.media3.extractor.mkv.MatroskaExtractor;
 import com.suyashbelekar.exoplayerhdrutils.video.transformers.DoviStrategy;
 import com.suyashbelekar.exoplayerhdrutils.video.transformers.Hdr10PlusStrategy;
 import com.suyashbelekar.exoplayerhdrutils.video.transformers.HevcFrameTransformer;
@@ -766,12 +764,12 @@ public final class Dv7Converter {
      * стоковый эти байты выбрасывает. На Java, а не Kotlin: track бывает null (блок дорожки,
      * которую Media3 не добавила), а Kotlin на такой параметр поставил бы проверку и упал.
      */
-    public static final class Matroska extends MatroskaExtractor {
+    public static final class Matroska extends ZlibMatroskaExtractor {
 
         private final BlockAdditionalHook hook = new BlockAdditionalHook();
 
         public Matroska(SubtitleParser.Factory subtitleParserFactory) {
-            super(subtitleParserFactory, /* flags= */ 0);
+            super(subtitleParserFactory);
         }
 
         @Override
@@ -785,12 +783,12 @@ public final class Dv7Converter {
     }
 
     /** То же для разборщика с ASS-субтитрами (libass). */
-    public static final class AssMatroska extends AssMatroskaExtractor {
+    public static final class AssMatroska extends ZlibAssMatroskaExtractor {
 
         private final BlockAdditionalHook hook = new BlockAdditionalHook();
 
         public AssMatroska(SubtitleParser.Factory subtitleParserFactory, AssHandler assHandler) {
-            super(subtitleParserFactory, assHandler, /* flags= */ 0);
+            super(subtitleParserFactory, assHandler);
         }
 
         @Override
