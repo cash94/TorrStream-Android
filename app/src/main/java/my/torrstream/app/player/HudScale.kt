@@ -68,7 +68,8 @@ object HudScale {
 
         val buttons = listOf(
             R.id.btnPrevEpisode, R.id.btnRewind, R.id.btnPlayPause, R.id.btnForward,
-            R.id.btnNextEpisode, R.id.btnEpisodes, R.id.btnTracks, R.id.btnSettings, R.id.btnResize,
+            R.id.btnNextEpisode, R.id.btnEpisodes, R.id.btnChapters, R.id.btnTracks, R.id.btnSettings,
+            R.id.btnResize,
         )
         buttons.forEach { id ->
             val view = root.findViewById<View>(id) ?: return@forEach

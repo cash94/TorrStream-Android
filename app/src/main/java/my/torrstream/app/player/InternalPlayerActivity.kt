@@ -160,6 +160,9 @@ class InternalPlayerActivity : AppCompatActivity() {
         const val SEASON = "season"
         const val TIMECODE_API = "timecode_api"  // POST endpoint that stores playback progress
         const val CLIENT_ID = "client_id"
+        // Зритель без учётной записи: на сервер ничего не пишем (PlayerLocalData). Внутри — JSON
+        // {audio: {"<файл>": дорожка}, audioLast: дорожка} по раздаче, которую открывают
+        const val LOCAL_DATA = "local_data"
         const val FOCUS_COLOR = "focus_color"  // «#rrggbb» из «Внешнего вида» веб-интерфейса
         // String[] parallel to the queue (one item without a playlist): what «Онлайн субтитры»
         // search for, JSON {tmdb_id, type, season, episode}; "" — the web UI doesn't know
@@ -2810,6 +2813,10 @@ class InternalPlayerActivity : AppCompatActivity() {
      * one in line.
      */
     private fun startTimecodeReporting() {
+        if (localData != null) {
+            startLocalTimecodes()
+            return
+        }
         val endpoint = intent.getStringExtra(Extras.TIMECODE_API)?.takeIf { it.isNotBlank() }
         val clientId = intent.getStringExtra(Extras.CLIENT_ID)?.takeIf { it.isNotBlank() }
         if (endpoint == null || clientId == null) {
@@ -2835,6 +2842,24 @@ class InternalPlayerActivity : AppCompatActivity() {
                     continue
                 }
                 withContext(Dispatchers.IO) { postTimecode(endpoint, clientId, snapshot) }
+            }
+        }
+    }
+
+    /** Данные зрителя без учётной записи (Extras.LOCAL_DATA); null — их хранит сервер. */
+    private val localData: JSONObject? by lazy {
+        intent.getStringExtra(Extras.LOCAL_DATA)?.let { runCatching { JSONObject(it) }.getOrNull() }
+    }
+
+    private fun startLocalTimecodes() {
+        timecodeJob?.cancel()
+        timecodeJob = lifecycleScope.launch {
+            while (isActive) {
+                delay(TIMECODE_SAVE_INTERVAL_MS)
+                val s = currentTimecodeSnapshot() ?: continue
+                withContext(Dispatchers.IO) {
+                    PlayerLocalData.saveTimecode(applicationContext, s.hash, s.fileId, s.timeSec, s.durationSec)
+                }
             }
         }
     }
@@ -3498,6 +3523,15 @@ class InternalPlayerActivity : AppCompatActivity() {
         val ref = currentFileRef() ?: return
         serverAudio = null
         serverAudioDoneKey = ref.key
+        localData?.let { data ->
+            if (audioIndex < 0) return
+            // Следующая серия без своего выбора возьмёт эту дорожку
+            data.put("audioLast", audioIndex)
+            lifecycleScope.launch(Dispatchers.IO) {
+                PlayerLocalData.saveAudio(applicationContext, ref.hash, ref.fileId, audioIndex)
+            }
+            return
+        }
         val endpoint = prefsEndpoint("/audio/pref/save") ?: return
         val clientId = intent.getStringExtra(Extras.CLIENT_ID)?.takeIf { it.isNotBlank() } ?: return
         if (audioIndex < 0) return
@@ -3534,6 +3568,15 @@ class InternalPlayerActivity : AppCompatActivity() {
         if (audioChoice != null) return   // выбрано руками в этом запуске — действует оно
         val ref = currentFileRef() ?: return
         if (ref.key == serverAudioDoneKey) return
+        localData?.let { data ->
+            val index = PlayerLocalData.audio(applicationContext, ref.hash, ref.fileId)
+                ?: data.optJSONObject("audio")?.optInt(ref.fileId.toString(), -1)?.takeIf { it >= 0 }
+                ?: data.optInt("audioLast", -1).takeIf { it >= 0 }
+                ?: return
+            serverAudio = ref.key to index
+            applyServerAudio(player?.currentTracks)
+            return
+        }
         val endpoint = prefsEndpoint("/media/prefs/get") ?: return
         val clientId = intent.getStringExtra(Extras.CLIENT_ID)?.takeIf { it.isNotBlank() } ?: return
         lifecycleScope.launch {

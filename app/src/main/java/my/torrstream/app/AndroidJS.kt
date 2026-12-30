@@ -20,6 +20,7 @@ import my.torrstream.app.helpers.Prefs.appLang
 import my.torrstream.app.helpers.Prefs.backExitMode
 import my.torrstream.app.helpers.Prefs.backHoldExit
 import my.torrstream.app.helpers.Prefs.storagePrefs
+import my.torrstream.app.player.PlayerLocalData
 import my.torrstream.app.torrserver.TorrServerDiscovery
 import my.torrstream.app.torrserver.TorrServerManager
 
@@ -276,6 +277,11 @@ class AndroidJS(private val mainActivity: MainActivity, private val browser: Bro
     // (player.js шлёт плейлист и при выключенном «Переключать серии автоматически»)
     @JavascriptInterface
     fun playlistAutoNext(): Boolean = true
+
+    // Что встроенный плеер записал без учётной записи (позиции, озвучка): JSON-массив или "".
+    // Есть этот метод — страница шлёт в плеер local_data (user-data.js, player.js)
+    @JavascriptInterface
+    fun takePlayerData(): String = PlayerLocalData.take(mainActivity.applicationContext)
 
     // «Об устройстве» (app.js: setupAndroidAppSettings): что делает удержание «Назад» —
     // выход из приложения или меню приложения. Меню тогда открывается кнопкой рядом

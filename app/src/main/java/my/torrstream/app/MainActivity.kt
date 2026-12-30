@@ -2857,13 +2857,15 @@ class MainActivity : BaseActivity(),
 
     /**
      * Где искать TorrServer для канала «Мои торренты»: свой TorrServer устройства веб держит в
-     * localStorage (tsLocalOnly + tsLocalConfig), общий — в настройках клиента на сервере.
+     * localStorage (tsLocalOnly + tsLocalConfig), адрес зрителя без учётной записи — там же
+     * (userDataTorrServer), общий — в настройках клиента на сервере.
      */
     private fun cacheWebTorrServer() {
         if (VERSION.SDK_INT < Build.VERSION_CODES.O) return
-        val js = "(function(){try{var local=localStorage.getItem('tsLocalOnly')==='1';" +
+        val js = "(function(){try{var ls=localStorage;var local=ls.getItem('tsLocalOnly')==='1'?ls.getItem('tsLocalConfig'):" +
+                "ls.getItem('authToken')?null:ls.getItem('userDataTorrServer');" +
                 "return JSON.stringify({clientId:localStorage.getItem('clientId')," +
-                "local:local?localStorage.getItem('tsLocalConfig'):null})}catch(e){return null}})()"
+                "local:local})}catch(e){return null}})()"
         browser?.evaluateJavascript(js) { raw ->
             val json = try {
                 // evaluateJavascript отдаёт строку JSON-литералом: "{\"clientId\":…}"
@@ -2996,6 +2998,11 @@ class MainActivity : BaseActivity(),
             val clientId = jsonObject.optString("client_id")
                 .takeIf { it.isNotBlank() && it != "null" } ?: webClientId
             clientId?.let { putExtra(InternalPlayerActivity.Extras.CLIENT_ID, it) }
+
+            // Без учётной записи позиции и озвучка остаются на устройстве (PlayerLocalData)
+            jsonObject.optJSONObject("local_data")?.let {
+                putExtra(InternalPlayerActivity.Extras.LOCAL_DATA, it.toString())
+            }
 
             // Отчёты о сбоях плеера (откаты на libVLC и т. п.) — на сервер, с которого открыта
             // страница: по ним чиним встроенный плеер (PlaybackDiagnostics)
